@@ -14,9 +14,34 @@ class AddMemberScreen extends StatefulWidget {
 class _AddMemberScreenState extends State<AddMemberScreen> {
   final TextEditingController _namaController = TextEditingController();
   final TextEditingController _npmController = TextEditingController();
-  final TextEditingController _prodiController = TextEditingController();
   final TextEditingController _tglController = TextEditingController();
 
+  // Daftar Program Studi UTY Lengkap
+  final List<String> _daftarProdi = const [
+    '-',
+    'Informatika',
+    'Sistem Informasi',
+    'Teknik Komputer',
+    'Sains Data',
+    'Teknik Sipil',
+    'Arsitektur',
+    'Perencanaan Wilayah & Kota',
+    'Teknik Industri',
+    'Teknik Elektro',
+    'Bisnis Digital',
+    'Manajemen',
+    'Akuntansi',
+    'Ilmu Komunikasi',
+    'Hubungan Internasional',
+    'Psikologi',
+    'Sastra Inggris',
+    'Hukum',
+    'D3 Sistem Informasi',
+    'D3 Akuntansi',
+    'D4 Manajemen Informatika',
+  ];
+
+  String _selectedProdi = '-';
   String? _facePhotoPath;
   List<double>? _faceEmbedding;
   dynamic _faceEmbeddingsMulti;
@@ -25,7 +50,6 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
   void dispose() {
     _namaController.dispose();
     _npmController.dispose();
-    _prodiController.dispose();
     _tglController.dispose();
     super.dispose();
   }
@@ -76,11 +100,9 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
     if (result != null && mounted) {
       setState(() {
         _facePhotoPath = result['photoPath'] ?? result['foto'] ?? result['mainPhotoPath'];
-
         if (result['embedding'] != null) {
           _faceEmbedding = List<double>.from(result['embedding']);
         }
-
         if (result['embeddings'] != null) {
           _faceEmbeddingsMulti = result['embeddings'];
         }
@@ -88,7 +110,7 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
 
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Wajah berhasil dipindai dan data biometrik disimpan!'),
+          content: Text('Wajah berhasil dipindai dan data biometrik tersimpan!'),
           backgroundColor: Color(0xFF145E53),
         ),
       );
@@ -109,14 +131,14 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
     final newMemberData = {
       'nama': _namaController.text.trim(),
       'npm': _npmController.text.trim(),
-      'prodi': _prodiController.text.trim().isEmpty ? 'Informatika' : _prodiController.text.trim(),
+      'prodi': _selectedProdi,
       'tanggal_lahir': _tglController.text.trim().isEmpty ? '-' : _tglController.text.trim(),
       'lunas': true,
       'biometrik_terdaftar': _faceEmbedding != null || _faceEmbeddingsMulti != null,
       'foto': _facePhotoPath ?? '',
-      'face_embedding': _faceEmbedding, // Format lama
-      'embedding': _faceEmbedding,      // Format baru tunggal
-      'embeddings': _faceEmbeddingsMulti, // Format multi-angle
+      'face_embedding': _faceEmbedding,
+      'embedding': _faceEmbedding,
+      'embeddings': _faceEmbeddingsMulti,
       'kekurangan_iuran': '0',
       'borrowed_books': [],
     };
@@ -198,9 +220,46 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
                           keyboardType: TextInputType.number,
                         ),
                         const SizedBox(height: 14),
+
+                        // Dropdown Program Studi UTY
                         _buildFieldLabel('Program Studi'),
-                        _buildTextField(_prodiController, 'Masukan Program Studi'),
+                        Container(
+                          height: 46,
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: const Color(0xFFCFD4DC)),
+                          ),
+                          child: DropdownButtonHideUnderline(
+                            child: DropdownButton<String>(
+                              value: _selectedProdi,
+                              isExpanded: true,
+                              icon: const Icon(
+                                Icons.keyboard_arrow_down_rounded,
+                                color: Color(0xFF145E53),
+                              ),
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                color: Colors.black87,
+                                fontWeight: FontWeight.w500,
+                              ),
+                              items: _daftarProdi.map((String prodi) {
+                                return DropdownMenuItem<String>(
+                                  value: prodi,
+                                  child: Text(prodi),
+                                );
+                              }).toList(),
+                              onChanged: (String? newVal) {
+                                if (newVal != null) {
+                                  setState(() => _selectedProdi = newVal);
+                                }
+                              },
+                            ),
+                          ),
+                        ),
                         const SizedBox(height: 14),
+
                         _buildFieldLabel('Tanggal Lahir'),
                         Container(
                           height: 44,
@@ -240,6 +299,7 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
                           ),
                         ),
                         const SizedBox(height: 22),
+
                         const Text(
                           'Rekam Wajah (Biometrik)',
                           style: TextStyle(
@@ -295,7 +355,7 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
                                         size: 46,
                                         color: _facePhotoPath != null
                                             ? const Color(0xFF145E53)
-                                            : const Color(0xFFE17585),
+                                            : const Color(0xFF145E53),
                                       ),
                                       const SizedBox(height: 6),
                                       Text(
@@ -368,11 +428,7 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
       padding: const EdgeInsets.only(bottom: 6),
       child: Text(
         label,
-        style: const TextStyle(
-          fontSize: 14,
-          fontWeight: FontWeight.bold,
-          color: Colors.black87,
-        ),
+        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.black87),
       ),
     );
   }

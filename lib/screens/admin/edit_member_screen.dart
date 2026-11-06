@@ -139,7 +139,44 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                   TextField(controller: namaCtrl, decoration: const InputDecoration(labelText: 'Nama Lengkap')),
                   TextField(controller: npmCtrl, decoration: const InputDecoration(labelText: 'NPM')),
                   TextField(controller: prodiCtrl, decoration: const InputDecoration(labelText: 'Program Studi')),
-                  TextField(controller: tglCtrl, decoration: const InputDecoration(labelText: 'Tanggal Lahir')),
+                  TextField(
+                    controller: tglCtrl,
+                    readOnly: true, 
+                    onTap: () async {
+                      final picked = await showDatePicker(
+                        context: context,
+                        initialDate: DateTime(2004, 1, 1),
+                        firstDate: DateTime(1960),
+                        lastDate: DateTime.now(),
+                        builder: (context, child) {
+                          return Theme(
+                            data: Theme.of(context).copyWith(
+                              colorScheme: const ColorScheme.light(
+                                primary: Color(0xFF145E53),
+                                onPrimary: Colors.white,
+                                onSurface: Colors.black87,
+                              ),
+                            ),
+                            child: child!,
+                          );
+                        },
+                      );
+
+                      if (picked != null) {
+                        const months = [
+                          'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+                          'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+                        ];
+                        setModalState(() {
+                          tglCtrl.text = '${picked.day} ${months[picked.month - 1]} ${picked.year}';
+                        });
+                      }
+                    },
+                    decoration: const InputDecoration(
+                      labelText: 'Tanggal Lahir',
+                      suffixIcon: Icon(Icons.calendar_month_rounded, color: Color(0xFF145E53)),
+                    ),
+                  ),
                 ],
               ),
             ),

@@ -16,10 +16,27 @@ class _AddBookScreenState extends State<AddBookScreen> {
   final _judulController = TextEditingController();
   final _kodeController = TextEditingController();
   final _penulisController = TextEditingController();
-  final _kategoriController = TextEditingController();
   final _tahunController = TextEditingController();
   final _deskripsiController = TextEditingController();
 
+  final List<String> _daftarKategori = const [
+    '-',
+    'Informatika & Komputer',
+    'Sains & Teknologi',
+    'Teknik & Rekayasa',
+    'Ekonomi & Bisnis',
+    'Sosial & Politik',
+    'Komunikasi & Media',
+    'Psikologi & Humaniora',
+    'Hukum',
+    'Arsitektur & Desain',
+    'Sastra & Fiksi',
+    'Ensiklopedia & Referensi',
+    'Tugas Akhir / Skripsi',
+    'Umum',
+  ];
+
+  String _selectedKategori = '-';
   String? _coverPath;
   final ImagePicker _picker = ImagePicker();
 
@@ -28,7 +45,6 @@ class _AddBookScreenState extends State<AddBookScreen> {
     _judulController.dispose();
     _kodeController.dispose();
     _penulisController.dispose();
-    _kategoriController.dispose();
     _tahunController.dispose();
     _deskripsiController.dispose();
     super.dispose();
@@ -87,17 +103,14 @@ class _AddBookScreenState extends State<AddBookScreen> {
       'judul': _judulController.text.trim(),
       'kode': _kodeController.text.trim(),
       'penulis': _penulisController.text.trim().isEmpty ? 'Anonim' : _penulisController.text.trim(),
-      'kategori': _kategoriController.text.trim().isEmpty ? 'Umum' : _kategoriController.text.trim(),
+      'kategori': _selectedKategori,
       'tahun_terbit': _tahunController.text.trim().isEmpty ? '2024' : _tahunController.text.trim(),
       'deskripsi': _deskripsiController.text.trim(),
       'cover': _coverPath ?? '',
     };
 
     await DatabaseService.addBook(newBook);
-
     if (!mounted) return;
-    
-    // Hapus ScaffoldMessenger, oper langsung pesannya di sini:
     Navigator.pop(context, 'Buku "${_judulController.text.trim()}" berhasil disimpan!');
   }
 
@@ -130,6 +143,7 @@ class _AddBookScreenState extends State<AddBookScreen> {
                       'Tambah Buku',
                       style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.white),
                     ),
+                    const SizedBox(width: 40),
                   ],
                 ),
               ),
@@ -185,10 +199,69 @@ class _AddBookScreenState extends State<AddBookScreen> {
                         ),
                         const SizedBox(height: 22),
                         _buildFormRow('Judul', _judulController, 'Input Judul Buku'),
-                        _buildFormRow('Kode', _kodeController, 'Input Kode Buku', keyboardType: TextInputType.number),
+                        _buildFormRow('Kode', _kodeController, 'Input Kode Buku',
+                            keyboardType: TextInputType.number),
                         _buildFormRow('Penulis', _penulisController, 'Input Nama Penulis'),
-                        _buildFormRow('Kategori', _kategoriController, 'Input Kategori Buku'),
-                        _buildFormRow('Tahun Terbit', _tahunController, 'Input Tahun Terbit', keyboardType: TextInputType.number),
+
+                        // Baris Dropdown Kategori Buku
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: Row(
+                            children: [
+                              const SizedBox(
+                                width: 100,
+                                child: Text(
+                                  'Kategori',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 13.5,
+                                    color: Colors.black87,
+                                  ),
+                                ),
+                              ),
+                              Expanded(
+                                child: Container(
+                                  height: 46,
+                                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(color: const Color(0xFFD6DBE2)),
+                                  ),
+                                  child: DropdownButtonHideUnderline(
+                                    child: DropdownButton<String>(
+                                      value: _selectedKategori,
+                                      isExpanded: true,
+                                      icon: const Icon(
+                                        Icons.keyboard_arrow_down_rounded,
+                                        color: Color(0xFF145E53),
+                                      ),
+                                      style: const TextStyle(
+                                        fontSize: 13.5,
+                                        color: Colors.black87,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                      items: _daftarKategori.map((String kat) {
+                                        return DropdownMenuItem<String>(
+                                          value: kat,
+                                          child: Text(kat),
+                                        );
+                                      }).toList(),
+                                      onChanged: (String? newVal) {
+                                        if (newVal != null) {
+                                          setState(() => _selectedKategori = newVal);
+                                        }
+                                      },
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+
+                        _buildFormRow('Tahun Terbit', _tahunController, 'Input Tahun Terbit',
+                            keyboardType: TextInputType.number),
                         _buildFormRow('Deskripsi', _deskripsiController, 'Input Deskripsi', maxLines: 3),
                         const SizedBox(height: 24),
                         Container(
@@ -228,7 +301,13 @@ class _AddBookScreenState extends State<AddBookScreen> {
     );
   }
 
-  Widget _buildFormRow(String label, TextEditingController controller, String hint, {int maxLines = 1, TextInputType? keyboardType}) {
+  Widget _buildFormRow(
+    String label,
+    TextEditingController controller,
+    String hint, {
+    int maxLines = 1,
+    TextInputType? keyboardType,
+  }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Row(

@@ -15,6 +15,32 @@ class MemberListScreen extends StatefulWidget {
 class _MemberListScreenState extends State<MemberListScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
+  String _selectedProdi = 'Semua';
+
+  // Daftar Filter Seluruh Program Studi UTY
+  final List<String> _prodiFilterList = const [
+    'Semua',
+    'Informatika',
+    'Sistem Informasi',
+    'Teknik Komputer',
+    'Sains Data',
+    'Teknik Sipil',
+    'Arsitektur',
+    'Perencanaan Wilayah & Kota',
+    'Teknik Industri',
+    'Teknik Elektro',
+    'Bisnis Digital',
+    'Manajemen',
+    'Akuntansi',
+    'Ilmu Komunikasi',
+    'Hubungan Internasional',
+    'Psikologi',
+    'Sastra Inggris',
+    'Hukum',
+    'D3 Sistem Informasi',
+    'D3 Akuntansi',
+    'D4 Manajemen Informatika',
+  ];
 
   @override
   void dispose() {
@@ -167,14 +193,18 @@ class _MemberListScreenState extends State<MemberListScreen> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Image.asset(
-                      'assets/logo.png',
-                      height: 32,
-                      errorBuilder: (context, error, stackTrace) => const Text(
-                        'Visura',
-                        style: TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.white,
+                      'assets/icon/logo_visura.png',
+                      height: 34,
+                      errorBuilder: (context, error, stackTrace) => Image.asset(
+                        'assets/logo.png',
+                        height: 32,
+                        errorBuilder: (context, error, stackTrace) => const Text(
+                          'Visura',
+                          style: TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white,
+                          ),
                         ),
                       ),
                     ),
@@ -189,7 +219,6 @@ class _MemberListScreenState extends State<MemberListScreen> {
                   ],
                 ),
               ),
-
               Expanded(
                 child: Container(
                   width: double.infinity,
@@ -204,7 +233,7 @@ class _MemberListScreenState extends State<MemberListScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const SizedBox(height: 18),
-
+                      // Kotak Pencarian NPM / Nama
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 20.0),
                         child: Container(
@@ -224,10 +253,7 @@ class _MemberListScreenState extends State<MemberListScreen> {
                             decoration: const InputDecoration(
                               isDense: true,
                               hintText: 'Input NPM / Nama Mahasiswa',
-                              hintStyle: TextStyle(
-                                color: Color(0xFF9E9E9E),
-                                fontSize: 13.5,
-                              ),
+                              hintStyle: TextStyle(color: Color(0xFF9E9E9E), fontSize: 13.5),
                               border: InputBorder.none,
                               contentPadding: EdgeInsets.only(left: 20),
                               suffixIcon: Padding(
@@ -238,23 +264,82 @@ class _MemberListScreenState extends State<MemberListScreen> {
                           ),
                         ),
                       ),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 12),
 
+                      // Bar Filter Program Studi UTY (Horizontal Chips)
+                      SizedBox(
+                        height: 36,
+                        child: ListView.separated(
+                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                          scrollDirection: Axis.horizontal,
+                          itemCount: _prodiFilterList.length,
+                          separatorBuilder: (_, __) => const SizedBox(width: 8),
+                          itemBuilder: (context, index) {
+                            final prodi = _prodiFilterList[index];
+                            final isSelected = _selectedProdi == prodi;
+                            return GestureDetector(
+                              onTap: () => setState(() => _selectedProdi = prodi),
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 200),
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                                decoration: BoxDecoration(
+                                  color: isSelected ? const Color(0xFF145E53) : Colors.white,
+                                  borderRadius: BorderRadius.circular(18),
+                                  border: Border.all(
+                                    color: isSelected ? const Color(0xFF145E53) : const Color(0xFFD6DBE2),
+                                  ),
+                                  boxShadow: isSelected
+                                      ? [
+                                          BoxShadow(
+                                            color: const Color(0xFF145E53).withValues(alpha: 0.3),
+                                            blurRadius: 4,
+                                            offset: const Offset(0, 2),
+                                          )
+                                        ]
+                                      : [],
+                                ),
+                                child: Center(
+                                  child: Text(
+                                    prodi,
+                                    style: TextStyle(
+                                      color: isSelected ? Colors.white : const Color(0xFF616161),
+                                      fontSize: 12,
+                                      fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+
+                      // Daftar Anggota Berdasarkan Pencarian & Filter Prodi
                       Expanded(
-                        child: StreamBuilder<List<Map<String, dynamic>>>(
+                        child: StreamBuilder<List>(
                           stream: DatabaseService.getMembers(),
                           builder: (context, snapshot) {
                             final members = snapshot.data ?? [];
                             final filtered = members.where((m) {
                               final nama = m['nama']?.toString().toLowerCase() ?? '';
                               final npm = m['npm']?.toString().toLowerCase() ?? '';
+                              final prodi = m['prodi']?.toString().toLowerCase() ?? '';
                               final q = _searchQuery.toLowerCase();
-                              return nama.contains(q) || npm.contains(q);
+
+                              final matchesQuery = nama.contains(q) || npm.contains(q);
+                              final matchesProdi = _selectedProdi == 'Semua' ||
+                                  prodi == _selectedProdi.toLowerCase();
+
+                              return matchesQuery && matchesProdi;
                             }).toList();
 
                             if (filtered.isEmpty) {
                               return const Center(
-                                child: Text('Belum ada data anggota.', style: TextStyle(color: Colors.grey)),
+                                child: Text(
+                                  'Belum ada data anggota yang cocok.',
+                                  style: TextStyle(color: Colors.grey),
+                                ),
                               );
                             }
 
@@ -264,7 +349,7 @@ class _MemberListScreenState extends State<MemberListScreen> {
                               itemBuilder: (context, index) {
                                 final member = filtered[index];
                                 final foto = member['foto']?.toString() ?? '';
-                                final nama = member['nama'] ?? '-';
+                                final nama = member['nama'] ?? '';
                                 final hasPhoto = foto.isNotEmpty;
 
                                 return Container(
@@ -319,7 +404,11 @@ class _MemberListScreenState extends State<MemberListScreen> {
                                                                 : FileImage(File(foto)) as ImageProvider))
                                                         : null,
                                                     child: !hasPhoto
-                                                        ? const Icon(Icons.person, color: Color(0xFF1B4965), size: 28)
+                                                        ? const Icon(
+                                                            Icons.person,
+                                                            color: Color(0xFF1B4965),
+                                                            size: 28,
+                                                          )
                                                         : null,
                                                   ),
                                                   if (hasPhoto)
@@ -329,13 +418,16 @@ class _MemberListScreenState extends State<MemberListScreen> {
                                                         color: Color(0xFF145E53),
                                                         shape: BoxShape.circle,
                                                       ),
-                                                      child: const Icon(Icons.zoom_in, color: Colors.white, size: 12),
+                                                      child: const Icon(
+                                                        Icons.zoom_in,
+                                                        color: Colors.white,
+                                                        size: 12,
+                                                      ),
                                                     ),
                                                 ],
                                               ),
                                             ),
                                             const SizedBox(width: 14),
-
                                             Expanded(
                                               child: Column(
                                                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -366,7 +458,6 @@ class _MemberListScreenState extends State<MemberListScreen> {
                                                 ],
                                               ),
                                             ),
-
                                             const Icon(
                                               Icons.arrow_forward_ios_rounded,
                                               size: 16,

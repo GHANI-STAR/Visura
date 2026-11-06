@@ -5,22 +5,61 @@ import 'package:flutter/material.dart';
 
 class DatabaseService {
   static bool isMemberInside(String npm) {
-    return _activeInsideNPMs.contains(npm.trim());
+    final cleanNpm = npm.trim();
+    for (var log in _visitorLogsList) {
+      if (log['npm']?.toString().trim() == cleanNpm) {
+        final aksi = log['aksi']?.toString().trim().toLowerCase() ?? '';
+        return aksi == 'mengunjungi' || aksi == 'masuk';
+      }
+    }
+    return false;
+  }
+
+  static int getActiveVisitorsCount() {
+    final Set<String> insideNPMs = {};
+    final Set<String> evaluatedNPMs = {};
+
+    for (var log in _visitorLogsList) {
+      final npm = log['npm']?.toString().trim() ?? '';
+      if (npm.isEmpty || evaluatedNPMs.contains(npm)) continue;
+
+      evaluatedNPMs.add(npm);
+      final aksi = log['aksi']?.toString().trim().toLowerCase() ?? '';
+      if (aksi == 'mengunjungi' || aksi == 'masuk') {
+        insideNPMs.add(npm);
+      }
+    }
+    return insideNPMs.length;
   }
   static bool get isFirebaseReady => Firebase.apps.isNotEmpty;
 
   static final _statsController = StreamController<Map<String, dynamic>>.broadcast();
   static Map<String, dynamic> _currentStats = {
     'total_pengunjung': '0',
-    'buku_dipinjam': '1',
+    'buku_dipinjam': '0',
     'buku_lewat': '0',
-    'tunggakan_iuran': '1',
+    'tunggakan_iuran': '0',
   };
 
   static void _updateStats() {
-    _currentStats['buku_lewat'] = getOverdueCount().toString();
-    _currentStats['tunggakan_iuran'] = _membersList.where((m) => m['lunas'] == false).length.toString();
-    _currentStats['total_pengunjung'] = _activeInsideNPMs.length.toString();
+    int totalBorrowed = 0;
+    for (var member in _membersList) {
+      final list = (member['borrowed_books'] ?? member['borrowed books']) as List? ?? [];
+      totalBorrowed += list.length;
+    }
+
+    final overdueCountStr = getoverdueCount().toString();
+
+    _currentStats['buku_dipinjam'] = totalBorrowed.toString();
+    
+    _currentStats['buku_lewat'] = overdueCountStr;
+    _currentStats['buku_tenggat'] = overdueCountStr;
+    _currentStats['tenggat'] = overdueCountStr;
+    
+    _currentStats['tunggakan_iuran'] =
+        _membersList.where((m) => m['lunas'] == false).length.toString();
+    _currentStats['total_pengunjung'] = getActiveVisitorsCount().toString();
+
     _statsController.add(Map.from(_currentStats));
   }
 
@@ -78,37 +117,37 @@ class DatabaseService {
 
   static final _membersController = StreamController<List<Map<String, dynamic>>>.broadcast();
   static final List<Map<String, dynamic>> _membersList = [
-    {
-      'id': 'mem_1',
-      'nama': 'Gibran Rakabuming',
-      'npm': '5240411167',
-      'prodi': 'Marketing',
-      'tanggal_lahir': '6 Juli 1967',
-      'lunas': true,
-      'foto': '',
-      'biometrik_terdaftar': true,
-      'borrowed_books': <Map<String, dynamic>>[
-        {
-          'kode': '67676767',
-          'judul': 'Super Maharaja King Afif Murtadho',
-          'borrowed_at': DateTime.now().subtract(const Duration(minutes: 3)).toIso8601String(),
-        },
-      ],
-      'kekurangan_iuran': '0',
-    },
-    {
-      'id': 'mem_2',
-      'nama': 'Adam Zidane',
-      'npm': '5240411161',
-      'prodi': 'Informatika',
-      'tanggal_lahir': '12 Agustus 2004',
-      'lunas': false,
-      'foto': '',
-      'biometrik_terdaftar': false,
-      'borrowed_books': <Map<String, dynamic>>[],
-      'kekurangan_iuran': '2,000',
-      'tagihan': '2.000,00',
-    },
+    // {
+    //   'id': 'mem_1',
+    //   'nama': 'Gibran Rakabuming',
+    //   'npm': '5240411167',
+    //   'prodi': 'Marketing',
+    //   'tanggal_lahir': '6 Juli 1967',
+    //   'lunas': true,
+    //   'foto': '',
+    //   'biometrik_terdaftar': true,
+    //   'borrowed_books': <Map<String, dynamic>>[
+    //     {
+    //       'kode': '67676767',
+    //       'judul': 'Super Maharaja King Afif Murtadho',
+    //       'borrowed_at': DateTime.now().subtract(const Duration(minutes: 3)).toIso8601String(),
+    //     },
+    //   ],
+    //   'kekurangan_iuran': '0',
+    // },
+    // {
+    //   'id': 'mem_2',
+    //   'nama': 'Adam Zidane',
+    //   'npm': '5240411161',
+    //   'prodi': 'Informatika',
+    //   'tanggal_lahir': '12 Agustus 2004',
+    //   'lunas': false,
+    //   'foto': '',
+    //   'biometrik_terdaftar': false,
+    //   'borrowed_books': <Map<String, dynamic>>[],
+    //   'kekurangan_iuran': '2,000',
+    //   'tagihan': '2.000,00',
+    // },
   ];
 
   static Stream<List<Map<String, dynamic>>> getMembers() {
@@ -165,26 +204,26 @@ class DatabaseService {
 
   static final _booksController = StreamController<List<Map<String, dynamic>>>.broadcast();
   static final List<Map<String, dynamic>> _booksList = [
-    {
-      'id': 'book_1',
-      'judul': 'Super Maharaja King Afif Murtadho',
-      'kode': '67676767',
-      'penulis': 'Odhatrum Fifa',
-      'kategori': 'Pendadaran',
-      'tahun_terbit': '2067',
-      'deskripsi': 'Kisah seorang pewaris terkenal yang dijuluki King Fif, dengan fokus pada sejarah perjalanan dia.',
-      'cover': '',
-    },
-    {
-      'id': 'book_2',
-      'judul': 'Indonesia Emas Islam ala Prabowo',
-      'kode': '17081945',
-      'penulis': 'Prabowo Subianto',
-      'kategori': 'Sosial Politik',
-      'tahun_terbit': '2024',
-      'deskripsi': 'Gagasan besar menuju era keemasan Indonesia dengan fondasi kebangsaan dan nilai luhur.',
-      'cover': '',
-    },
+    // {
+    //   'id': 'book_1',
+    //   'judul': 'Super Maharaja King Afif Murtadho',
+    //   'kode': '67676767',
+    //   'penulis': 'Odhatrum Fifa',
+    //   'kategori': 'Pendadaran',
+    //   'tahun_terbit': '2067',
+    //   'deskripsi': 'Kisah seorang pewaris terkenal yang dijuluki King Fif, dengan fokus pada sejarah perjalanan dia.',
+    //   'cover': '',
+    // },
+    // {
+    //   'id': 'book_2',
+    //   'judul': 'Indonesia Emas Islam ala Prabowo',
+    //   'kode': '17081945',
+    //   'penulis': 'Prabowo Subianto',
+    //   'kategori': 'Sosial Politik',
+    //   'tahun_terbit': '2024',
+    //   'deskripsi': 'Gagasan besar menuju era keemasan Indonesia dengan fondasi kebangsaan dan nilai luhur.',
+    //   'cover': '',
+    // },
   ];
 
   static Stream<List<Map<String, dynamic>>> getBooks() {
@@ -258,15 +297,19 @@ class DatabaseService {
     return null;
   }
 
-  static int getOverdueCount() {
+  static int getoverdueCount() {
     int overdue = 0;
-    final now = DateTime.now();
     for (var member in _membersList) {
-      final list = member['borrowed_books'] as List? ?? [];
+      final list = (member['borrowed_books'] ?? member['borrowed books']) as List? ?? [];
       for (var b in list) {
-        final at = DateTime.tryParse(b['borrowed_at']?.toString() ?? '');
-        if (at != null && now.difference(at).inSeconds >= 120) {
-          overdue++;
+        if (b is Map) {
+          // Mengambil tanggal pinjam
+          final atStr = (b['borrowed_at'] ?? b['borrowed at'] ?? b['tanggal_pinjam'])?.toString();
+          // Memanggil fungsi yang sudah terbukti mendeteksi status terlambat
+          final status = checkDueStatus(atStr);
+          if (status['isOverdue'] == true) {
+            overdue++;
+          }
         }
       }
     }
