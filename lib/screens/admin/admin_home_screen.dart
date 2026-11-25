@@ -208,9 +208,10 @@ class DashboardTab extends StatelessWidget {
                                 userStatus[user] = aksi;
                               }
                             }
-                            final int totalDiPerpus = userStatus.values
-                                .where((aksi) => aksi.contains('Masuk'))
-                                .length;
+                            final int totalDiPerpus = userStatus.values.where((aksi) {
+                              final status = aksi.toLowerCase();
+                              return status.contains('mengunjungi') || status.contains('masuk');
+                            }).length;
 
                             return GridView.count(
                               crossAxisCount: 2,
@@ -232,11 +233,17 @@ class DashboardTab extends StatelessWidget {
                                   icon: Icons.menu_book_rounded,
                                   circleColor: const Color(0xFF145E53),
                                 ),
-                                _buildStatBox(
-                                  value: '0',
-                                  title: 'Buku Tenggat',
-                                  icon: Icons.access_time_filled_rounded,
-                                  circleColor: const Color(0xFFBA1A1A),
+                                StreamBuilder(
+                                  stream: DatabaseService.getDashboardStats(),
+                                  builder: (context, statsSnap) {
+                                    final bukuTenggat = statsSnap.data?['buku_lewat']?.toString() ?? '0';
+                                    return _buildStatBox(
+                                      value: bukuTenggat,
+                                      title: 'Buku Tenggat',
+                                      icon: Icons.access_time_filled_rounded,
+                                      circleColor: const Color(0xFFBA1A1A),
+                                    );
+                                  },
                                 ),
                                 _buildStatBox(
                                   value: '$totalTunggakan',
