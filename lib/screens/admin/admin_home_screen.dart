@@ -5,6 +5,8 @@ import '../../core/database/firebase_service.dart';
 import 'member_list_screen.dart';
 import 'book_list_screen.dart';
 import 'subscription_screen.dart';
+import '../kiosk/face_scan_screen.dart'; 
+import '../../main.dart'; 
 
 class AdminHomeScreen extends StatefulWidget {
   const AdminHomeScreen({super.key});
@@ -15,9 +17,8 @@ class AdminHomeScreen extends StatefulWidget {
 
 class _AdminHomeScreenState extends State<AdminHomeScreen> {
   int _currentIndex = 0;
-
   final List<Widget> _pages = const [
-    _DashboardTab(),
+    DashboardTab(),
     MemberListScreen(),
     BookListScreen(),
     SubscriptionScreen(),
@@ -89,8 +90,8 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
   }
 }
 
-class _DashboardTab extends StatelessWidget {
-  const _DashboardTab();
+class DashboardTab extends StatelessWidget {
+  const DashboardTab({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -99,15 +100,16 @@ class _DashboardTab extends StatelessWidget {
       body: SingleChildScrollView(
         child: Stack(
           children: [
+            // Latar Belakang Gradasi Atas
             Container(
-              height: 315, 
+              height: 315,
               decoration: const BoxDecoration(
                 gradient: LinearGradient(
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                   colors: [
-                    Color(0xFF0F364E), 
-                    Color(0xFF145E53), 
+                    Color(0xFF0F364E),
+                    Color(0xFF145E53),
                   ],
                 ),
                 borderRadius: BorderRadius.only(
@@ -124,18 +126,25 @@ class _DashboardTab extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    // Header Brand & Tombol Switch Mode
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Image.asset(
-                          'assets/logo.png',
-                          height: 32,
-                          errorBuilder: (context, error, stackTrace) => const Text(
-                            'Visura',
-                            style: TextStyle(
-                              fontSize: 22,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.white,
+                          'assets/icon/logo_visura.png',
+                          height: 34,
+                          errorBuilder: (context, error, stackTrace) =>
+                              Image.asset(
+                            'assets/logo.png',
+                            height: 32,
+                            errorBuilder: (context, error, stackTrace) =>
+                                const Text(
+                              'Visura',
+                              style: TextStyle(
+                                fontSize: 22,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.white,
+                              ),
                             ),
                           ),
                         ),
@@ -151,6 +160,13 @@ class _DashboardTab extends StatelessWidget {
                           onPressed: () {
                             if (Navigator.canPop(context)) {
                               Navigator.pop(context);
+                            } else {
+                              // Membersihkan stack dan langsung pindah ke layar Kiosk / Face Scan
+                              Navigator.pushAndRemoveUntil(
+                                context,
+                                MaterialPageRoute(builder: (context) => const SplashScreen()),
+                                (route) => false,
+                              );
                             }
                           },
                         ),
@@ -158,48 +174,86 @@ class _DashboardTab extends StatelessWidget {
                     ),
                     const SizedBox(height: 20),
 
-                    StreamBuilder<Map<String, dynamic>>(
-                      stream: DatabaseService.getDashboardStats(),
-                      builder: (context, snapshot) {
-                        final stats = snapshot.data ?? {};
-                        final diPerpus = stats['total_pengunjung']?.toString() ?? '0';
-                        final pinjam = stats['buku_dipinjam']?.toString() ?? '0';
-                        final lewat = stats['buku_lewat']?.toString() ?? '0';
-                        final tunggakan = stats['tunggakan_iuran']?.toString() ?? '0';
+                    // Grid Kartu Statistik Real-time dari Database Anggota
+                    StreamBuilder<List>(
+                      stream: DatabaseService.getMembers(),
+                      builder: (context, memberSnapshot) {
+                        final members = memberSnapshot.data ?? [];
 
-                        return GridView.count(
-                          crossAxisCount: 2,
-                          crossAxisSpacing: 14,
-                          mainAxisSpacing: 14,
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          childAspectRatio: 1.08,
-                          children: [
-                            _buildStatBox(
-                              value: diPerpus,
-                              title: 'Pengunjung di Perpus',
-                              icon: Icons.people_alt_rounded,
-                              circleColor: const Color(0xFF0F364E),
-                            ),
-                            _buildStatBox(
-                              value: pinjam,
-                              title: 'Buku Dipinjam',
-                              icon: Icons.menu_book_rounded,
-                              circleColor: const Color(0xFF145E53),
-                            ),
-                            _buildStatBox(
-                              value: lewat,
-                              title: 'Buku Tenggat',
-                              icon: Icons.access_time_filled_rounded,
-                              circleColor: const Color(0xFFBA1A1A),
-                            ),
-                            _buildStatBox(
-                              value: tunggakan,
-                              title: 'Tunggakan Iuran',
-                              icon: Icons.account_balance_wallet_rounded,
-                              circleColor: const Color(0xFFBA1A1A),
-                            ),
-                          ],
+                        int totalBukuDipinjam = 0;
+                        int totalTunggakan = 0;
+
+                        for (final m in members) {
+                          final books = (m['borrowed_books'] as List?) ?? [];
+                          totalBukuDipinjam += books.length;
+
+                          final bool isLunas = m['lunas'] == true;
+                          final String kekurangan =
+                              m['kekurangan_iuran']?.toString() ?? '0';
+                          if (!isLunas || (kekurangan != '0' && kekurangan.isNotEmpty)) {
+                            totalTunggakan++;
+                          }
+                        }
+
+                        return StreamBuilder<List>(
+                          stream: DatabaseService.getVisitorLogs(),
+                          builder: (context, logSnapshot) {
+                            final logs = logSnapshot.data ?? [];
+
+                            final Map<String, String> userStatus = {};
+                            for (final log in logs) {
+                              final user = log['user']?.toString() ?? '';
+                              final aksi = log['aksi']?.toString() ?? '';
+                              if (user.isNotEmpty && !userStatus.containsKey(user)) {
+                                userStatus[user] = aksi;
+                              }
+                            }
+                            final int totalDiPerpus = userStatus.values.where((aksi) {
+                              final status = aksi.toLowerCase();
+                              return status.contains('mengunjungi') || status.contains('masuk');
+                            }).length;
+
+                            return GridView.count(
+                              crossAxisCount: 2,
+                              crossAxisSpacing: 14,
+                              mainAxisSpacing: 14,
+                              shrinkWrap: true,
+                              physics: const NeverScrollableScrollPhysics(),
+                              childAspectRatio: 1.08,
+                              children: [
+                                _buildStatBox(
+                                  value: '$totalDiPerpus',
+                                  title: 'Pengunjung di Perpus',
+                                  icon: Icons.people_alt_rounded,
+                                  circleColor: const Color(0xFF0F364E),
+                                ),
+                                _buildStatBox(
+                                  value: '$totalBukuDipinjam',
+                                  title: 'Buku Dipinjam',
+                                  icon: Icons.menu_book_rounded,
+                                  circleColor: const Color(0xFF145E53),
+                                ),
+                                StreamBuilder(
+                                  stream: DatabaseService.getDashboardStats(),
+                                  builder: (context, statsSnap) {
+                                    final bukuTenggat = statsSnap.data?['buku_lewat']?.toString() ?? '0';
+                                    return _buildStatBox(
+                                      value: bukuTenggat,
+                                      title: 'Buku Tenggat',
+                                      icon: Icons.access_time_filled_rounded,
+                                      circleColor: const Color(0xFFBA1A1A),
+                                    );
+                                  },
+                                ),
+                                _buildStatBox(
+                                  value: '$totalTunggakan',
+                                  title: 'Tunggakan Iuran',
+                                  icon: Icons.account_balance_wallet_rounded,
+                                  circleColor: const Color(0xFFBA1A1A),
+                                ),
+                              ],
+                            );
+                          },
                         );
                       },
                     ),
@@ -215,37 +269,37 @@ class _DashboardTab extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 12),
-
                     Container(
                       decoration: BoxDecoration(
                         color: Colors.white,
                         borderRadius: BorderRadius.circular(22),
                         boxShadow: const [
                           BoxShadow(
-                            color: Color(0x0C000000),
+                            color: Color(0x0D000000),
                             blurRadius: 10,
                             offset: Offset(0, 3),
                           ),
                         ],
                       ),
                       padding: const EdgeInsets.symmetric(vertical: 4),
-                      child: StreamBuilder<List<Map<String, dynamic>>>(
+                      child: StreamBuilder<List>(
                         stream: DatabaseService.getVisitorLogs(),
                         builder: (context, snapshot) {
                           final logs = snapshot.data ?? [];
-
                           if (logs.isEmpty) {
                             return const Padding(
                               padding: EdgeInsets.all(24.0),
                               child: Center(
                                 child: Text(
                                   'Belum ada aktivitas presensi pengunjung.',
-                                  style: TextStyle(color: Colors.grey, fontSize: 13),
+                                  style: TextStyle(
+                                    color: Colors.grey,
+                                    fontSize: 13,
+                                  ),
                                 ),
                               ),
                             );
                           }
-
                           return ListView.separated(
                             shrinkWrap: true,
                             physics: const NeverScrollableScrollPhysics(),
@@ -260,10 +314,16 @@ class _DashboardTab extends StatelessWidget {
                             itemBuilder: (context, index) {
                               final log = logs[index];
                               final foto = log['foto']?.toString() ?? '';
-                              final bool isKeluar = (log['aksi'] ?? '').toString() == 'Keluar';
+                              final bool isKeluar = (log['aksi'] ?? '')
+                                      .toString()
+                                      .toLowerCase() ==
+                                  'keluar';
 
                               return Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 12,
+                                ),
                                 child: Row(
                                   children: [
                                     CircleAvatar(
@@ -274,23 +334,31 @@ class _DashboardTab extends StatelessWidget {
                                               ? NetworkImage(foto)
                                               : (kIsWeb
                                                   ? NetworkImage(foto)
-                                                  : FileImage(File(foto)) as ImageProvider))
+                                                  : FileImage(File(foto))
+                                                      as ImageProvider))
                                           : null,
                                       child: foto.isEmpty
-                                          ? const Icon(Icons.person, color: Color(0xFF1B4965), size: 22)
+                                          ? const Icon(
+                                              Icons.person,
+                                              color: Color(0xFF1B4965),
+                                              size: 22,
+                                            )
                                           : null,
                                     ),
                                     const SizedBox(width: 14),
                                     Expanded(
                                       child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
                                         children: [
                                           Text(
                                             log['aksi'] ?? 'Mengunjungi',
                                             style: TextStyle(
                                               fontWeight: FontWeight.bold,
                                               fontSize: 13.5,
-                                              color: isKeluar ? const Color(0xFFE65100) : const Color(0xFF145E53),
+                                              color: isKeluar
+                                                  ? const Color(0xFFE65100)
+                                                  : const Color(0xFF145E53),
                                             ),
                                           ),
                                           const SizedBox(height: 2),
@@ -339,7 +407,7 @@ class _DashboardTab extends StatelessWidget {
     required Color circleColor,
   }) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(22),
@@ -354,27 +422,26 @@ class _DashboardTab extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisAlignment: MainAxisAlignment.center,
-
         children: [
           Row(
             children: [
               Container(
-                width: 46,
-                height: 46,
+                width: 44,
+                height: 44,
                 decoration: BoxDecoration(
                   color: circleColor,
                   shape: BoxShape.circle,
                 ),
                 child: Center(
-                  child: Icon(icon, color: Colors.white, size: 24),
+                  child: Icon(icon, color: Colors.white, size: 22),
                 ),
               ),
-              const SizedBox(width: 14),
+              const SizedBox(width: 12),
               Expanded(
                 child: Text(
                   value,
                   style: const TextStyle(
-                    fontSize: 34,
+                    fontSize: 32,
                     fontWeight: FontWeight.w800,
                     color: Colors.black,
                     letterSpacing: -0.5,
@@ -383,11 +450,13 @@ class _DashboardTab extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 25), 
+          const SizedBox(height: 14),
           Text(
             title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: const TextStyle(
-              fontSize: 13, 
+              fontSize: 12.5,
               fontWeight: FontWeight.w700,
               color: Color(0xFF2B2B2B),
               height: 1.2,
