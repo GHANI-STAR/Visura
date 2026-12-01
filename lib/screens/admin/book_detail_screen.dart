@@ -287,14 +287,17 @@ void _openEditDialog() {
                   TextField(
                     controller: judulCtrl,
                     decoration: const InputDecoration(labelText: 'Judul Buku'),
+                    keyboardType: TextInputType.name,
                   ),
                   TextField(
                     controller: kodeCtrl,
                     decoration: const InputDecoration(labelText: 'Kode Buku'),
+                    keyboardType: TextInputType.number,
                   ),
                   TextField(
                     controller: penulisCtrl,
                     decoration: const InputDecoration(labelText: 'Penulis'),
+                    keyboardType: TextInputType.name,
                   ),
                   DropdownButtonFormField<String>(
                     value: selectedKategori,

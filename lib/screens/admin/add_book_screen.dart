@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:visura/core/widgets/visura_animations.dart';
 import '../../core/database/firebase_service.dart';
 import 'camera_capture_screen.dart';
+import 'package:flutter/services.dart';
 
 class AddBookScreen extends StatefulWidget {
   const AddBookScreen({super.key});
@@ -274,6 +275,10 @@ class _AddBookScreenState extends State<AddBookScreen> {
                                   'Judul',
                                   _judulController,
                                   'Input Judul Buku',
+                                  keyboardType: TextInputType.name,
+                                  // inputFormatters: [
+                                  //   FilteringTextInputFormatter.allow(RegExp(r'[a-zA-Z\s]')),
+                                  // ],
                                 ),
                                 _buildFormRow(
                                   'Kode',

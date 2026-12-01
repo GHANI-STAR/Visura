@@ -193,12 +193,12 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                   const SizedBox(height: 16),
                   TextField(
                     controller: namaCtrl,
-                    decoration:
-                        const InputDecoration(labelText: 'Nama Lengkap'),
+                    decoration:const InputDecoration(labelText: 'Nama Lengkap'),
                   ),
                   TextField(
                     controller: npmCtrl,
                     decoration: const InputDecoration(labelText: 'NPM'),
+                    keyboardType: TextInputType.number,
                   ),
                   DropdownButtonFormField<String>(
                     value: selectedProdi,
