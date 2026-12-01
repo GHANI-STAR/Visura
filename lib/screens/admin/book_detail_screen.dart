@@ -25,6 +25,27 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
     super.initState();
     _currentBook = Map<String, dynamic>.from(widget.book);
   }
+  final List<String> _daftarKategori = const [
+  '-',
+  'Arsitektur & Desain',
+  'Ekonomi & Bisnis',
+  'Ensiklopedia & Referensi',
+  'Hukum',
+  'Informatika & Komputer',
+  'Komunikasi & Media',
+  'Psikologi & Humaniora',
+  'Sains & Teknologi',
+  'Sastra & Fiksi',
+  'Sosial & Politik',
+  'Teknik & Rekayasa',
+  'Tugas Akhir / Skripsi',
+  'Umum',
+];
+
+final List<String> _daftarTahun = List.generate(
+  DateTime.now().year - 1999,
+  (index) => (DateTime.now().year - index).toString(),
+);
 
   @override
   void dispose() {
@@ -117,16 +138,37 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
     }
   }
 
-  void _openEditDialog() {
-    final judulCtrl = TextEditingController(text: _currentBook['judul']);
-    final kodeCtrl = TextEditingController(text: _currentBook['kode']);
-    final penulisCtrl = TextEditingController(text: _currentBook['penulis']);
-    final kategoriCtrl = TextEditingController(text: _currentBook['kategori']);
-    final tahunCtrl = TextEditingController(text: _currentBook['tahun_terbit']);
-    final deskripsiCtrl =
-        TextEditingController(text: _currentBook['deskripsi']);
-    String editCover = _currentBook['cover']?.toString() ?? '';
+void _openEditDialog() {
+  final judulCtrl = TextEditingController(text: _currentBook['judul']);
+  final kodeCtrl = TextEditingController(text: _currentBook['kode']);
+  final penulisCtrl = TextEditingController(text: _currentBook['penulis']);
+  final deskripsiCtrl =
+      TextEditingController(text: _currentBook['deskripsi']);
 
+  String selectedKategori =
+      _currentBook['kategori']?.toString() ?? '-';
+
+  String selectedTahun =
+      _currentBook['tahun_terbit']?.toString() ??
+      DateTime.now().year.toString();
+
+  // Salinan daftar kategori untuk form edit
+  final daftarKategoriEdit = List<String>.from(_daftarKategori);
+
+  if (!daftarKategoriEdit.contains(selectedKategori)) {
+    daftarKategoriEdit.add(selectedKategori);
+    daftarKategoriEdit.sort();
+  }
+
+  // Salinan daftar tahun untuk form edit
+  final daftarTahunEdit = List<String>.from(_daftarTahun);
+
+  if (!daftarTahunEdit.contains(selectedTahun)) {
+    daftarTahunEdit.add(selectedTahun);
+    daftarTahunEdit.sort((a, b) => b.compareTo(a));
+  }
+
+  String editCover = _currentBook['cover']?.toString() ?? '';
     showVisuraDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -255,14 +297,50 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                     controller: penulisCtrl,
                     decoration: const InputDecoration(labelText: 'Penulis'),
                   ),
-                  TextField(
-                    controller: kategoriCtrl,
-                    decoration: const InputDecoration(labelText: 'Kategori'),
+                  DropdownButtonFormField<String>(
+                    value: selectedKategori,
+                    decoration: const InputDecoration(
+                      labelText: 'Kategori',
+                      border: OutlineInputBorder(),
+                    ),
+                    isExpanded: true,
+                    items: daftarKategoriEdit.map((kategori) {
+                      return DropdownMenuItem<String>(
+                        value: kategori,
+                        child: Text(
+                          kategori,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      );
+                    }).toList(),
+                    onChanged: (value) {
+                      if (value != null) {
+                        setModalState(() {
+                          selectedKategori = value;
+                        });
+                      }
+                    },
                   ),
-                  TextField(
-                    controller: tahunCtrl,
-                    decoration:
-                        const InputDecoration(labelText: 'Tahun Terbit'),
+                  DropdownButtonFormField<String>(
+                    value: selectedTahun,
+                    decoration: const InputDecoration(
+                      labelText: 'Tahun Terbit',
+                      border: OutlineInputBorder(),
+                    ),
+                    isExpanded: true,
+                    items: daftarTahunEdit.map((tahun) {
+                      return DropdownMenuItem<String>(
+                        value: tahun,
+                        child: Text(tahun),
+                      );
+                    }).toList(),
+                    onChanged: (value) {
+                      if (value != null) {
+                        setModalState(() {
+                          selectedTahun = value;
+                        });
+                      }
+                    },
                   ),
                   TextField(
                     controller: deskripsiCtrl,
@@ -286,8 +364,10 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                     'judul': judulCtrl.text.trim(),
                     'kode': kodeCtrl.text.trim(),
                     'penulis': penulisCtrl.text.trim(),
-                    'kategori': kategoriCtrl.text.trim(),
-                    'tahun_terbit': tahunCtrl.text.trim(),
+                    'kategori': selectedKategori,
+                    'tahun_terbit': selectedTahun,
+                    // 'kategori': kategoriCtrl.text.trim(),
+                    // 'tahun_terbit': tahunCtrl.text.trim(),
                     'deskripsi': deskripsiCtrl.text.trim(),
                     'cover': editCover,
                   };
