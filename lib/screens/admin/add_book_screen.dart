@@ -37,6 +37,13 @@ class _AddBookScreenState extends State<AddBookScreen> {
     'Umum',
   ];
 
+  final List<String> _daftarTahun = List.generate(
+    DateTime.now().year - 1999,
+    (index) => (DateTime.now().year - index).toString(),
+  );
+
+  String _selectedTahun = DateTime.now().year.toString();
+
   String _selectedKategori = '-';
   String? _coverPath;
   int _shakeCount = 0;
@@ -120,9 +127,7 @@ class _AddBookScreenState extends State<AddBookScreen> {
           ? 'Anonim'
           : _penulisController.text.trim(),
       'kategori': _selectedKategori,
-      'tahun_terbit': _tahunController.text.trim().isEmpty
-          ? '2024'
-          : _tahunController.text.trim(),
+      'tahun_terbit': _selectedTahun,
       'deskripsi': _deskripsiController.text.trim(),
       'cover': _coverPath ?? '',
     };
@@ -348,12 +353,75 @@ class _AddBookScreenState extends State<AddBookScreen> {
                                   ),
                                 ),
 
-                                _buildFormRow(
-                                  'Tahun Terbit',
-                                  _tahunController,
-                                  'Input Tahun Terbit',
-                                  keyboardType: TextInputType.number,
+                                // _buildFormRow(
+                                //   'Tahun Terbit',
+                                //   _tahunController,
+                                //   'Input Tahun Terbit',
+                                //   keyboardType: TextInputType.number,
+                                // ),
+                                // Dropdown Tahun Terbit
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 12),
+                                  child: Row(
+                                    children: [
+                                      const SizedBox(
+                                        width: 100,
+                                        child: Text(
+                                          'Tahun Terbit',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 13.5,
+                                            color: Colors.black87,
+                                          ),
+                                        ),
+                                      ),
+                                      Expanded(
+                                        child: Container(
+                                          height: 46,
+                                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                                          decoration: BoxDecoration(
+                                            color: Colors.white,
+                                            borderRadius: BorderRadius.circular(12),
+                                            border: Border.all(
+                                              color: const Color(0xFFD6DBE2),
+                                            ),
+                                          ),
+                                          child: DropdownButtonHideUnderline(
+                                            child: DropdownButton<String>(
+                                              value: _selectedTahun,
+                                              isExpanded: true,
+                                              icon: const Icon(
+                                                Icons.keyboard_arrow_down_rounded,
+                                                color: Color(0xFF145E53),
+                                              ),
+                                              style: const TextStyle(
+                                                fontSize: 13.5,
+                                                color: Colors.black87,
+                                                fontWeight: FontWeight.w500,
+                                              ),
+                                              items: _daftarTahun.map((tahun) {
+                                                return DropdownMenuItem<String>(
+                                                  value: tahun,
+                                                  child: Text(tahun),
+                                                );
+                                              }).toList(),
+                                              onChanged: (String? newVal) {
+                                                if (newVal != null) {
+                                                  setState(() {
+                                                    _selectedTahun = newVal;
+                                                  });
+                                                }
+                                              },
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
+
+
+
                                 _buildFormRow(
                                   'Deskripsi',
                                   _deskripsiController,
