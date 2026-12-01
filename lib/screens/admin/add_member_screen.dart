@@ -1,7 +1,8 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import '../../core/database/firebase_service.dart';
+// import '../../core/database/firebase_service.dart';
+import 'package:visura/core/services/api_servicec.dart';
 import 'face_enrollment_screen.dart';
 
 class AddMemberScreen extends StatefulWidget {
@@ -92,6 +93,7 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
       return;
     }
 
+    // Data yang akan dikirim ke Backend FastAPI (POST /members)
     final newMemberData = {
       'nama': _namaController.text.trim(),
       'npm': _npmController.text.trim(),
@@ -102,18 +104,30 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
       'foto': _facePhotoPath ?? '',
       'face_embedding': _faceEmbedding, 
       'kekurangan_iuran': '0',
+      'tagihan': '0',
     };
 
-    await DatabaseService.addMember(newMemberData);
+    // KIRIM KE BACKEND FASTAPI
+    bool sukses = await ApiService.addMember(newMemberData);
 
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Anggota ${_namaController.text} berhasil didaftarkan!'),
-        backgroundColor: const Color(0xFF145E53),
-      ),
-    );
-    Navigator.pop(context);
+
+    if (sukses) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Anggota ${_namaController.text} berhasil didaftarkan via Backend!'),
+          backgroundColor: const Color(0xFF145E53),
+        ),
+      );
+      Navigator.pop(context); // Kembali ke halaman sebelumnya setelah sukses
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Gagal terhubung ke backend atau data ditolak.'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+    }
   }
 
   @override

@@ -3,6 +3,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from .firebase_config import db
+from fastapi.middleware.cors import CORSMiddleware
 
 app = FastAPI(
     title="Library Face Scan Backend",
@@ -10,6 +11,13 @@ app = FastAPI(
     version="1.0.0",
 )
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 # ==========================================
 # PYDANTIC MODELS (Validasi Data Masuk)
@@ -48,12 +56,7 @@ class FaceScanRequest(BaseModel):
   nama: str
   foto: Optional[str] = ""
 
-
-# ==========================================
 # 1. ENDPOINT MANAJEMEN ANGGOTA (MEMBERS)
-# ==========================================
-
-
 @app.get("/members", response_model=List[Dict[str, Any]])
 def get_members():
   """Mengambil semua data anggota dari Firestore"""
@@ -164,11 +167,7 @@ def delete_book(book_id: str):
   except Exception as e:
     raise HTTPException(status_code=500, detail=str(e))
 
-
-# ==========================================
 # 3. ENDPOINT FACE SCAN & VISITOR LOG (STUB)
-# ==========================================
-
 
 @app.post("/scan-face")
 def scan_face_endpoint(scan: FaceScanRequest):
@@ -180,8 +179,6 @@ def scan_face_endpoint(scan: FaceScanRequest):
     now = datetime.now()
     time_str = now.strftime("%H:%M")
 
-    # Cek log terakhir untuk menentukan apakah mahasiswa masuk atau keluar (opsional logic)
-    # Untuk contoh sederhana, kita asumsikan aksi "Mengunjungi"
     aksi = "Mengunjungi"
 
     new_log = {
