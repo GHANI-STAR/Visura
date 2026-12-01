@@ -26,7 +26,6 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
     _currentBook = Map<String, dynamic>.from(widget.book);
   }
   final List<String> _daftarKategori = const [
-  '-',
   'Arsitektur & Desain',
   'Ekonomi & Bisnis',
   'Ensiklopedia & Referensi',

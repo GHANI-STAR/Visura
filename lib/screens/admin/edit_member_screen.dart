@@ -16,13 +16,34 @@ class EditMemberScreen extends StatefulWidget {
 
 class _EditMemberScreenState extends State<EditMemberScreen> {
   late Map<String, dynamic> _currentMember;
+  final List<String> _daftarProdi = const [
+    'Akuntansi',
+    'Arsitektur',
+    'Bisnis Digital',
+    'D3 Akuntansi',
+    'D3 Sistem Informasi',
+    'D4 Manajemen Informatika',
+    'Hukum',
+    'Hubungan Internasional',
+    'Ilmu Komunikasi',
+    'Informatika',
+    'Manajemen',
+    'Perencanaan Wilayah & Kota',
+    'Psikologi',
+    'Sains Data',
+    'Sastra Inggris',
+    'Sistem Informasi',
+    'Teknik Elektro',
+    'Teknik Industri',
+    'Teknik Komputer',
+    'Teknik Sipil',
+  ];
 
   @override
   void initState() {
     super.initState();
     _currentMember = Map<String, dynamic>.from(widget.member);
   }
-
   void _showEnlargedPhoto(String photo) {
     if (photo.isEmpty) {
       AppNotification.show(
@@ -75,7 +96,12 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
   void _openEditDialog() {
     final namaCtrl = TextEditingController(text: _currentMember['nama']);
     final npmCtrl = TextEditingController(text: _currentMember['npm']);
-    final prodiCtrl = TextEditingController(text: _currentMember['prodi']);
+    // final prodiCtrl = TextEditingController(text: _currentMember['prodi']);
+    String selectedProdi = _currentMember['prodi']?.toString() ?? '-';
+    final daftarProdiEdit = List<String>.from(_daftarProdi);
+    if (!daftarProdiEdit.contains(selectedProdi)) {
+      daftarProdiEdit.add(selectedProdi);
+    }
     final tglCtrl =
         TextEditingController(text: _currentMember['tanggal_lahir']);
     String editPhoto = _currentMember['foto']?.toString() ?? '';
@@ -174,11 +200,35 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                     controller: npmCtrl,
                     decoration: const InputDecoration(labelText: 'NPM'),
                   ),
-                  TextField(
-                    controller: prodiCtrl,
-                    decoration:
-                        const InputDecoration(labelText: 'Program Studi'),
+                  DropdownButtonFormField<String>(
+                    value: selectedProdi,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Program Studi',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: daftarProdiEdit.map((prodi) {
+                      return DropdownMenuItem<String>(
+                        value: prodi,
+                        child: Text(
+                          prodi,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      );
+                    }).toList(),
+                    onChanged: (value) {
+                      if (value != null) {
+                        setModalState(() {
+                          selectedProdi = value;
+                        });
+                      }
+                    },
                   ),
+                  // TextField(
+                  //   controller: prodiCtrl,
+                  //   decoration:
+                  //       const InputDecoration(labelText: 'Program Studi'),
+                  // ),
                   TextField(
                     controller: tglCtrl,
                     readOnly: true,
@@ -247,7 +297,8 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                   final updated = {
                     'nama': namaCtrl.text.trim(),
                     'npm': npmCtrl.text.trim(),
-                    'prodi': prodiCtrl.text.trim(),
+                    // 'prodi': prodiCtrl.text.trim(),
+                    'prodi': selectedProdi,
                     'tanggal_lahir': tglCtrl.text.trim(),
                     'foto': editPhoto,
                     'face_embedding': editEmbedding,
