@@ -200,6 +200,7 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                     decoration: const InputDecoration(labelText: 'NPM'),
                     keyboardType: TextInputType.number,
                   ),
+                  const SizedBox(height: 13),
                   DropdownButtonFormField<String>(
                     value: selectedProdi,
                     isExpanded: true,

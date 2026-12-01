@@ -299,6 +299,7 @@ void _openEditDialog() {
                     decoration: const InputDecoration(labelText: 'Penulis'),
                     keyboardType: TextInputType.name,
                   ),
+                  const SizedBox(height: 13),
                   DropdownButtonFormField<String>(
                     value: selectedKategori,
                     decoration: const InputDecoration(
@@ -323,6 +324,7 @@ void _openEditDialog() {
                       }
                     },
                   ),
+                  const SizedBox(height: 13),
                   DropdownButtonFormField<String>(
                     value: selectedTahun,
                     decoration: const InputDecoration(
