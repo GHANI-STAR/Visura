@@ -63,8 +63,9 @@ class DatabaseService {
     _statsController.add(Map.from(_currentStats));
   }
 
+  static Timer? _statsTimer;
   static Stream<Map<String, dynamic>> getDashboardStats() {
-    Timer.periodic(const Duration(seconds: 10), (_) => _updateStats());
+    _statsTimer ??= Timer.periodic(const Duration(seconds: 10), (_) => _updateStats());
     Future.microtask(() => _updateStats());
     return _statsController.stream;
   }
