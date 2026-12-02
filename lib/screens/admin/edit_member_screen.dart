@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:visura/core/widgets/visura_animations.dart';
 import '../../core/database/firebase_service.dart';
 import 'face_enrollment_screen.dart';
@@ -37,6 +38,30 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
     'Teknik Industri',
     'Teknik Komputer',
     'Teknik Sipil',
+  ];
+
+  static const List<String> _daftarProdi = [
+    '-',
+    'Informatika',
+    'Sistem Informasi',
+    'Teknik Komputer',
+    'Sains Data',
+    'Teknik Sipil',
+    'Arsitektur',
+    'Perencanaan Wilayah & Kota',
+    'Teknik Industri',
+    'Teknik Elektro',
+    'Bisnis Digital',
+    'Manajemen',
+    'Akuntansi',
+    'Ilmu Komunikasi',
+    'Hubungan Internasional',
+    'Psikologi',
+    'Sastra Inggris',
+    'Hukum',
+    'D3 Sistem Informasi',
+    'D3 Akuntansi',
+    'D4 Manajemen Informatika',
   ];
 
   @override
@@ -96,14 +121,24 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
   void _openEditDialog() {
     final namaCtrl = TextEditingController(text: _currentMember['nama']);
     final npmCtrl = TextEditingController(text: _currentMember['npm']);
+<<<<<<< HEAD
     // final prodiCtrl = TextEditingController(text: _currentMember['prodi']);
     String selectedProdi = _currentMember['prodi']?.toString() ?? '-';
     final daftarProdiEdit = List<String>.from(_daftarProdi);
     if (!daftarProdiEdit.contains(selectedProdi)) {
       daftarProdiEdit.add(selectedProdi);
     }
+=======
+>>>>>>> b4c22236dda33c0c803040bcc7edfb9c4aa1cabe
     final tglCtrl =
         TextEditingController(text: _currentMember['tanggal_lahir']);
+
+    final rawProdi = _currentMember['prodi']?.toString() ?? '-';
+    final List<String> prodiOptions = _daftarProdi.contains(rawProdi)
+        ? _daftarProdi
+        : [rawProdi, ..._daftarProdi];
+    String selectedProdi = rawProdi.isEmpty ? '-' : rawProdi;
+
     String editPhoto = _currentMember['foto']?.toString() ?? '';
     List<double>? editEmbedding = _currentMember['face_embedding'] != null
         ? List<double>.from(_currentMember['face_embedding'])
@@ -151,8 +186,7 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                           pressedScale: 0.88,
                           child: InkWell(
                             onTap: () async {
-                              final res =
-                                  await Navigator.push(
+                              final res = await Navigator.push(
                                 context,
                                 VisuraRoute(
                                   page: FaceEnrollmentScreen(
@@ -197,6 +231,7 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                   ),
                   TextField(
                     controller: npmCtrl,
+<<<<<<< HEAD
                     decoration: const InputDecoration(labelText: 'NPM'),
                     keyboardType: TextInputType.number,
                   ),
@@ -209,11 +244,24 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                       border: OutlineInputBorder(),
                     ),
                     items: daftarProdiEdit.map((prodi) {
+=======
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    decoration: const InputDecoration(labelText: 'NPM (Angka)'),
+                  ),
+                  DropdownButtonFormField<String>(
+                    value: selectedProdi,
+                    isExpanded: true,
+                    decoration:
+                        const InputDecoration(labelText: 'Program Studi'),
+                    items: prodiOptions.map((String prodi) {
+>>>>>>> b4c22236dda33c0c803040bcc7edfb9c4aa1cabe
                       return DropdownMenuItem<String>(
                         value: prodi,
                         child: Text(
                           prodi,
                           overflow: TextOverflow.ellipsis,
+<<<<<<< HEAD
                         ),
                       );
                     }).toList(),
@@ -222,6 +270,15 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                         setModalState(() {
                           selectedProdi = value;
                         });
+=======
+                          style: const TextStyle(fontSize: 14),
+                        ),
+                      );
+                    }).toList(),
+                    onChanged: (val) {
+                      if (val != null) {
+                        setModalState(() => selectedProdi = val);
+>>>>>>> b4c22236dda33c0c803040bcc7edfb9c4aa1cabe
                       }
                     },
                   ),
@@ -298,11 +355,15 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                   final updated = {
                     'nama': namaCtrl.text.trim(),
                     'npm': npmCtrl.text.trim(),
+<<<<<<< HEAD
                     // 'prodi': prodiCtrl.text.trim(),
+=======
+>>>>>>> b4c22236dda33c0c803040bcc7edfb9c4aa1cabe
                     'prodi': selectedProdi,
                     'tanggal_lahir': tglCtrl.text.trim(),
                     'foto': editPhoto,
                     'face_embedding': editEmbedding,
+                    'embedding': editEmbedding,
                     'biometrik_terdaftar':
                         editEmbedding != null || editPhoto.isNotEmpty,
                   };

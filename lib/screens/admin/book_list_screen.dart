@@ -17,9 +17,15 @@ class _BookListScreenState extends State<BookListScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
   String _selectedCategory = 'Semua';
+  int _refreshSeed = 0;
 
+<<<<<<< HEAD
   final List<String> _kategoriFilterList = const [
     'Semua',
+=======
+  // Daftar kategori diurutkan sesuai abjad (A-Z)
+  final List<String> _kategoriAbjadList = const [
+>>>>>>> b4c22236dda33c0c803040bcc7edfb9c4aa1cabe
     'Arsitektur & Desain',
     'Ekonomi & Bisnis',
     'Ensiklopedia & Referensi',
@@ -41,8 +47,148 @@ class _BookListScreenState extends State<BookListScreen> {
     super.dispose();
   }
 
+  Future<void> _handleRefresh() async {
+    await Future.delayed(const Duration(milliseconds: 500));
+    if (mounted) {
+      setState(() => _refreshSeed++);
+    }
+  }
+
+  void _showCategoryFilterSheet() {
+    String tempCategory = _selectedCategory;
+    final sortedCategories = [..._kategoriAbjadList]..sort();
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            return Container(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(context).size.height * 0.72,
+              ),
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+              ),
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
+              child: SafeArea(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 42,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFD6DBE2),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'Filter Kategori Buku (A–Z)',
+                          style: TextStyle(
+                            fontSize: 17.5,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.black87,
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () {
+                            setModalState(() => tempCategory = 'Semua');
+                          },
+                          child: const Text(
+                            'Reset',
+                            style: TextStyle(
+                              color: Color(0xFFC02227),
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: ['Semua', ...sortedCategories].map((kat) {
+                            final selected = tempCategory == kat;
+                            return ChoiceChip(
+                              label: Text(kat),
+                              selected: selected,
+                              selectedColor: const Color(0xFFEAF5F2),
+                              backgroundColor: const Color(0xFFF4F6F8),
+                              side: BorderSide(
+                                color: selected
+                                    ? const Color(0xFF145E53)
+                                    : Colors.transparent,
+                              ),
+                              labelStyle: TextStyle(
+                                color: selected
+                                    ? const Color(0xFF145E53)
+                                    : Colors.black87,
+                                fontWeight: selected
+                                    ? FontWeight.bold
+                                    : FontWeight.w500,
+                                fontSize: 12,
+                              ),
+                              onSelected: (_) {
+                                setModalState(() => tempCategory = kat);
+                              },
+                            );
+                          }).toList(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 46,
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF145E53),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        onPressed: () {
+                          setState(() => _selectedCategory = tempCategory);
+                          Navigator.pop(ctx);
+                        },
+                        child: const Text(
+                          'Terapkan Filter',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final bool hasActiveFilter = _selectedCategory != 'Semua';
+
     return Scaffold(
       backgroundColor: const Color(0xFF0F364E),
       floatingActionButton: ValueListenableBuilder<bool>(
@@ -125,18 +271,13 @@ class _BookListScreenState extends State<BookListScreen> {
                   children: [
                     Image.asset(
                       'assets/logo.png',
-                      height: 34,
-                      errorBuilder: (context, error, stackTrace) => Image.asset(
-                        'assets/logo.png',
-                        height: 32,
-                        errorBuilder: (context, error, stackTrace) =>
-                            const Text(
-                          'Visura',
-                          style: TextStyle(
-                            fontSize: 22,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.white,
-                          ),
+                      height: 32,
+                      errorBuilder: (context, error, stackTrace) => const Text(
+                        'Visura',
+                        style: TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
                         ),
                       ),
                     ),
@@ -165,110 +306,128 @@ class _BookListScreenState extends State<BookListScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const SizedBox(height: 18),
+                      // SearchBar + Tombol Filter Shopee
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 20.0),
-                        child: Container(
-                          height: 48,
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(24),
-                            border: Border.all(
-                              color: const Color(0xFFE2E4E8),
-                              width: 1.2,
-                            ),
-                          ),
-                          child: TextField(
-                            controller: _searchController,
-                            textAlignVertical: TextAlignVertical.center,
-                            onChanged: (val) =>
-                                setState(() => _searchQuery = val.trim()),
-                            decoration: const InputDecoration(
-                              isDense: true,
-                              hintText: 'Input Judul / Kode Buku',
-                              hintStyle: TextStyle(
-                                color: Color(0xFF9E9E9E),
-                                fontSize: 13.5,
-                              ),
-                              border: InputBorder.none,
-                              contentPadding: EdgeInsets.only(left: 20),
-                              suffixIcon: Padding(
-                                padding: EdgeInsets.only(right: 14),
-                                child: Icon(
-                                  Icons.search,
-                                  color: Color(0xFF757575),
-                                  size: 24,
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Container(
+                                height: 48,
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(24),
+                                  border: Border.all(
+                                    color: const Color(0xFFE2E4E8),
+                                    width: 1.2,
+                                  ),
                                 ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-
-                      // Bar Filter Kategori Buku (Horizontal Chips)
-                      SizedBox(
-                        height: 36,
-                        child: ListView.separated(
-                          padding: const EdgeInsets.symmetric(horizontal: 20),
-                          scrollDirection: Axis.horizontal,
-                          itemCount: _kategoriFilterList.length,
-                          separatorBuilder: (_, __) => const SizedBox(width: 8),
-                          itemBuilder: (context, index) {
-                            final kat = _kategoriFilterList[index];
-                            final isSelected = _selectedCategory == kat;
-                            return VisuraPressScale(
-                              pressedScale: 0.94,
-                              child: GestureDetector(
-                                onTap: () =>
-                                    setState(() => _selectedCategory = kat),
-                                child: AnimatedContainer(
-                                  duration: const Duration(milliseconds: 220),
-                                  curve: Curves.easeOutCubic,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 7,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: isSelected
-                                        ? const Color(0xFF145E53)
-                                        : Colors.white,
-                                    borderRadius: BorderRadius.circular(18),
-                                    border: Border.all(
-                                      color: isSelected
-                                          ? const Color(0xFF145E53)
-                                          : const Color(0xFFD6DBE2),
+                                child: TextField(
+                                  controller: _searchController,
+                                  textAlignVertical: TextAlignVertical.center,
+                                  onChanged: (val) =>
+                                      setState(() => _searchQuery = val.trim()),
+                                  decoration: const InputDecoration(
+                                    isDense: true,
+                                    hintText: 'Input Judul / Kode Buku',
+                                    hintStyle: TextStyle(
+                                      color: Color(0xFF9E9E9E),
+                                      fontSize: 13.5,
                                     ),
-                                    boxShadow: isSelected
-                                        ? [
-                                            BoxShadow(
-                                              color: const Color(0xFF145E53)
-                                                  .withValues(alpha: 0.3),
-                                              blurRadius: 4,
-                                              offset: const Offset(0, 2),
-                                            ),
-                                          ]
-                                        : [],
-                                  ),
-                                  child: Center(
-                                    child: Text(
-                                      kat,
-                                      style: TextStyle(
-                                        color: isSelected
-                                            ? Colors.white
-                                            : const Color(0xFF616161),
-                                        fontSize: 12,
-                                        fontWeight: isSelected
-                                            ? FontWeight.bold
-                                            : FontWeight.w500,
+                                    border: InputBorder.none,
+                                    contentPadding: EdgeInsets.only(left: 20),
+                                    suffixIcon: Padding(
+                                      padding: EdgeInsets.only(right: 14),
+                                      child: Icon(
+                                        Icons.search,
+                                        color: Color(0xFF757575),
+                                        size: 24,
                                       ),
                                     ),
                                   ),
                                 ),
                               ),
-                            );
-                          },
+                            ),
+                            const SizedBox(width: 10),
+                            InkWell(
+                              borderRadius: BorderRadius.circular(16),
+                              onTap: _showCategoryFilterSheet,
+                              child: Container(
+                                height: 48,
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 14),
+                                decoration: BoxDecoration(
+                                  color: hasActiveFilter
+                                      ? const Color(0xFF145E53)
+                                      : Colors.white,
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                    color: hasActiveFilter
+                                        ? const Color(0xFF145E53)
+                                        : const Color(0xFFE2E4E8),
+                                    width: 1.2,
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.filter_alt_outlined,
+                                      color: hasActiveFilter
+                                          ? Colors.white
+                                          : const Color(0xFF145E53),
+                                      size: 21,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      'Filter',
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.bold,
+                                        color: hasActiveFilter
+                                            ? Colors.white
+                                            : const Color(0xFF145E53),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
+
+                      if (hasActiveFilter)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  'Kategori: $_selectedCategory',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFF145E53),
+                                  ),
+                                ),
+                              ),
+                              GestureDetector(
+                                onTap: () => setState(
+                                    () => _selectedCategory = 'Semua'),
+                                child: const Text(
+                                  'Hapus',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                    color: Color(0xFFC02227),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       const SizedBox(height: 14),
 
                       const Padding(
@@ -323,6 +482,7 @@ class _BookListScreenState extends State<BookListScreen> {
                             child: ClipRRect(
                               borderRadius: BorderRadius.circular(15),
                               child: StreamBuilder<List>(
+                                key: ValueKey('books_stream_$_refreshSeed'),
                                 stream: DatabaseService.getBooks(),
                                 builder: (context, snapshot) {
                                   final bookList = snapshot.data ?? [];
@@ -351,21 +511,27 @@ class _BookListScreenState extends State<BookListScreen> {
                                     return matchesQuery && matchesCategory;
                                   }).toList();
 
-                                  return AnimatedSwitcher(
-                                    duration: const Duration(milliseconds: 240),
+                                  return RefreshIndicator(
+                                    color: const Color(0xFF145E53),
+                                    onRefresh: _handleRefresh,
                                     child: filteredBooks.isEmpty
-                                        ? const Center(
-                                            key: ValueKey('empty_books'),
-                                            child: Text(
-                                              'Koleksi buku tidak ditemukan.',
-                                              style:
-                                                  TextStyle(color: Colors.grey),
-                                            ),
+                                        ? ListView(
+                                            physics:
+                                                const AlwaysScrollableScrollPhysics(),
+                                            children: const [
+                                              SizedBox(height: 110),
+                                              Center(
+                                                child: Text(
+                                                  'Koleksi buku tidak ditemukan.',
+                                                  style: TextStyle(
+                                                      color: Colors.grey),
+                                                ),
+                                              ),
+                                            ],
                                           )
                                         : ListView.builder(
-                                            key: ValueKey(
-                                              'books_${_selectedCategory}_${filteredBooks.length}',
-                                            ),
+                                            physics:
+                                                const AlwaysScrollableScrollPhysics(),
                                             padding: const EdgeInsets.all(10),
                                             itemCount: filteredBooks.length,
                                             itemBuilder: (context, index) {
