@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:visura/core/widgets/visura_animations.dart';
 import '../../core/database/firebase_service.dart';
@@ -19,6 +20,31 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
   late Map<String, dynamic> _currentBook;
   final TextEditingController _searchMemberController = TextEditingController();
   Map<String, dynamic>? _selectedMember;
+
+  static const List<String> _daftarKategori = [
+    '-',
+    'Arsitektur & Desain',
+    'Ekonomi & Bisnis',
+    'Ensiklopedia & Referensi',
+    'Hukum',
+    'Informatika & Komputer',
+    'Komunikasi & Media',
+    'Psikologi & Humaniora',
+    'Sains & Teknologi',
+    'Sastra & Fiksi',
+    'Sosial & Politik',
+    'Teknik & Rekayasa',
+    'Tugas Akhir / Skripsi',
+    'Umum',
+  ];
+
+  late final List<String> _daftarTahun = [
+    '-',
+    ...List.generate(
+      DateTime.now().year - 1989,
+      (index) => '${DateTime.now().year - index}',
+    ),
+  ];
 
   @override
   void initState() {
@@ -121,10 +147,22 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
     final judulCtrl = TextEditingController(text: _currentBook['judul']);
     final kodeCtrl = TextEditingController(text: _currentBook['kode']);
     final penulisCtrl = TextEditingController(text: _currentBook['penulis']);
-    final kategoriCtrl = TextEditingController(text: _currentBook['kategori']);
-    final tahunCtrl = TextEditingController(text: _currentBook['tahun_terbit']);
     final deskripsiCtrl =
         TextEditingController(text: _currentBook['deskripsi']);
+
+    final rawKategori = _currentBook['kategori']?.toString() ?? '-';
+    String selectedKategori = rawKategori.isEmpty ? '-' : rawKategori;
+    final List<String> kategoriOptions =
+        _daftarKategori.contains(selectedKategori)
+            ? _daftarKategori
+            : [selectedKategori, ..._daftarKategori];
+
+    final rawTahun = _currentBook['tahun_terbit']?.toString() ?? '-';
+    String selectedTahun = rawTahun.isEmpty ? '-' : rawTahun;
+    final List<String> tahunOptions = _daftarTahun.contains(selectedTahun)
+        ? _daftarTahun
+        : [selectedTahun, ..._daftarTahun];
+
     String editCover = _currentBook['cover']?.toString() ?? '';
 
     showVisuraDialog(
@@ -249,20 +287,53 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                   ),
                   TextField(
                     controller: kodeCtrl,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                     decoration: const InputDecoration(labelText: 'Kode Buku'),
                   ),
                   TextField(
                     controller: penulisCtrl,
                     decoration: const InputDecoration(labelText: 'Penulis'),
                   ),
-                  TextField(
-                    controller: kategoriCtrl,
+                  DropdownButtonFormField<String>(
+                    value: selectedKategori,
+                    isExpanded: true,
                     decoration: const InputDecoration(labelText: 'Kategori'),
+                    items: kategoriOptions.map((String kat) {
+                      return DropdownMenuItem<String>(
+                        value: kat,
+                        child: Text(
+                          kat,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 14),
+                        ),
+                      );
+                    }).toList(),
+                    onChanged: (val) {
+                      if (val != null) {
+                        setModalState(() => selectedKategori = val);
+                      }
+                    },
                   ),
-                  TextField(
-                    controller: tahunCtrl,
+                  DropdownButtonFormField<String>(
+                    value: selectedTahun,
+                    isExpanded: true,
                     decoration:
                         const InputDecoration(labelText: 'Tahun Terbit'),
+                    items: tahunOptions.map((String thn) {
+                      return DropdownMenuItem<String>(
+                        value: thn,
+                        child: Text(
+                          thn,
+                          style: const TextStyle(fontSize: 14),
+                        ),
+                      );
+                    }).toList(),
+                    onChanged: (val) {
+                      if (val != null) {
+                        setModalState(() => selectedTahun = val);
+                      }
+                    },
                   ),
                   TextField(
                     controller: deskripsiCtrl,
@@ -286,8 +357,8 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                     'judul': judulCtrl.text.trim(),
                     'kode': kodeCtrl.text.trim(),
                     'penulis': penulisCtrl.text.trim(),
-                    'kategori': kategoriCtrl.text.trim(),
-                    'tahun_terbit': tahunCtrl.text.trim(),
+                    'kategori': selectedKategori,
+                    'tahun_terbit': selectedTahun,
                     'deskripsi': deskripsiCtrl.text.trim(),
                     'cover': editCover,
                   };

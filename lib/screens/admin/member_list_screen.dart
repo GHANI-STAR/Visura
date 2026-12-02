@@ -16,37 +16,251 @@ class MemberListScreen extends StatefulWidget {
 class _MemberListScreenState extends State<MemberListScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
+  String _selectedFakultas = 'Semua';
   String _selectedProdi = 'Semua';
+  int _refreshSeed = 0;
 
-  // Daftar Filter Seluruh Program Studi UTY
-  final List<String> _prodiFilterList = const [
-    'Semua',
-    'Informatika',
-    'Sistem Informasi',
-    'Teknik Komputer',
-    'Sains Data',
-    'Teknik Sipil',
-    'Arsitektur',
-    'Perencanaan Wilayah & Kota',
-    'Teknik Industri',
-    'Teknik Elektro',
-    'Bisnis Digital',
-    'Manajemen',
-    'Akuntansi',
-    'Ilmu Komunikasi',
-    'Hubungan Internasional',
-    'Psikologi',
-    'Sastra Inggris',
-    'Hukum',
-    'D3 Sistem Informasi',
-    'D3 Akuntansi',
-    'D4 Manajemen Informatika',
-  ];
+  // Pengelompokan Fakultas -> Jurusan (Prodi) UTY
+  static const Map<String, List<String>> _fakultasProdiMap = {
+    'Fakultas Sains & Teknologi': [
+      'Arsitektur',
+      'Informatika',
+      'Perencanaan Wilayah & Kota',
+      'Sains Data',
+      'Sistem Informasi',
+      'Teknik Elektro',
+      'Teknik Industri',
+      'Teknik Komputer',
+      'Teknik Sipil',
+    ],
+    'Fakultas Bisnis & Humaniora': [
+      'Akuntansi',
+      'Bisnis Digital',
+      'Hubungan Internasional',
+      'Hukum',
+      'Ilmu Komunikasi',
+      'Manajemen',
+      'Psikologi',
+      'Sastra Inggris',
+    ],
+    'Program Vokasi (Diploma)': [
+      'D3 Akuntansi',
+      'D3 Sistem Informasi',
+      'D4 Manajemen Informatika',
+    ],
+  };
 
   @override
   void dispose() {
     _searchController.dispose();
     super.dispose();
+  }
+
+  Future<void> _handleRefresh() async {
+    await Future.delayed(const Duration(milliseconds: 500));
+    if (mounted) {
+      setState(() => _refreshSeed++);
+    }
+  }
+
+  void _showFilterBottomSheet() {
+    String tempFakultas = _selectedFakultas;
+    String tempProdi = _selectedProdi;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            final List<String> prodiDalamFakultas = tempFakultas == 'Semua'
+                ? _fakultasProdiMap.values.expand((e) => e).toList()
+                : (_fakultasProdiMap[tempFakultas] ?? []);
+
+            return Container(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(context).size.height * 0.78,
+              ),
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+              ),
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
+              child: SafeArea(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 42,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFD6DBE2),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'Filter Anggota',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.black87,
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () {
+                            setModalState(() {
+                              tempFakultas = 'Semua';
+                              tempProdi = 'Semua';
+                            });
+                          },
+                          child: const Text(
+                            'Reset',
+                            style: TextStyle(
+                              color: Color(0xFFC02227),
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Berdasarkan Fakultas',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.black87,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: ['Semua', ..._fakultasProdiMap.keys]
+                                  .map((fak) {
+                                final selected = tempFakultas == fak;
+                                return ChoiceChip(
+                                  label: Text(fak),
+                                  selected: selected,
+                                  selectedColor: const Color(0xFFEAF5F2),
+                                  backgroundColor: const Color(0xFFF4F6F8),
+                                  side: BorderSide(
+                                    color: selected
+                                        ? const Color(0xFF145E53)
+                                        : Colors.transparent,
+                                  ),
+                                  labelStyle: TextStyle(
+                                    color: selected
+                                        ? const Color(0xFF145E53)
+                                        : Colors.black87,
+                                    fontWeight: selected
+                                        ? FontWeight.bold
+                                        : FontWeight.w500,
+                                    fontSize: 12,
+                                  ),
+                                  onSelected: (_) {
+                                    setModalState(() {
+                                      tempFakultas = fak;
+                                      tempProdi = 'Semua';
+                                    });
+                                  },
+                                );
+                              }).toList(),
+                            ),
+                            const SizedBox(height: 18),
+                            const Text(
+                              'Berdasarkan Jurusan (Program Studi)',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.black87,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: ['Semua', ...prodiDalamFakultas]
+                                  .map((prodi) {
+                                final selected = tempProdi == prodi;
+                                return ChoiceChip(
+                                  label: Text(prodi),
+                                  selected: selected,
+                                  selectedColor: const Color(0xFFEAF5F2),
+                                  backgroundColor: const Color(0xFFF4F6F8),
+                                  side: BorderSide(
+                                    color: selected
+                                        ? const Color(0xFF145E53)
+                                        : Colors.transparent,
+                                  ),
+                                  labelStyle: TextStyle(
+                                    color: selected
+                                        ? const Color(0xFF145E53)
+                                        : Colors.black87,
+                                    fontWeight: selected
+                                        ? FontWeight.bold
+                                        : FontWeight.w500,
+                                    fontSize: 12,
+                                  ),
+                                  onSelected: (_) {
+                                    setModalState(() => tempProdi = prodi);
+                                  },
+                                );
+                              }).toList(),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 46,
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF145E53),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        onPressed: () {
+                          setState(() {
+                            _selectedFakultas = tempFakultas;
+                            _selectedProdi = tempProdi;
+                          });
+                          Navigator.pop(ctx);
+                        },
+                        child: const Text(
+                          'Terapkan Filter',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   void _showEnlargedPhoto(BuildContext context, String photo, String nama) {
@@ -119,6 +333,9 @@ class _MemberListScreenState extends State<MemberListScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final bool hasActiveFilter =
+        _selectedFakultas != 'Semua' || _selectedProdi != 'Semua';
+
     return Scaffold(
       backgroundColor: const Color(0xFF0F364E),
       floatingActionButton: ValueListenableBuilder<bool>(
@@ -205,18 +422,13 @@ class _MemberListScreenState extends State<MemberListScreen> {
                   children: [
                     Image.asset(
                       'assets/logo.png',
-                      height: 34,
-                      errorBuilder: (context, error, stackTrace) => Image.asset(
-                        'assets/logo.png',
-                        height: 32,
-                        errorBuilder: (context, error, stackTrace) =>
-                            const Text(
-                          'Visura',
-                          style: TextStyle(
-                            fontSize: 22,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.white,
-                          ),
+                      height: 32,
+                      errorBuilder: (context, error, stackTrace) => const Text(
+                        'Visura',
+                        style: TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
                         ),
                       ),
                     ),
@@ -245,116 +457,136 @@ class _MemberListScreenState extends State<MemberListScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const SizedBox(height: 18),
-                      // Kotak Pencarian NPM / Nama
+                      // SearchBar + Tombol Filter Shopee
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 20.0),
-                        child: Container(
-                          height: 48,
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(24),
-                            border: Border.all(
-                              color: const Color(0xFFE2E4E8),
-                              width: 1.2,
-                            ),
-                          ),
-                          child: TextField(
-                            controller: _searchController,
-                            textAlignVertical: TextAlignVertical.center,
-                            onChanged: (val) =>
-                                setState(() => _searchQuery = val.trim()),
-                            decoration: const InputDecoration(
-                              isDense: true,
-                              hintText: 'Input NPM / Nama Mahasiswa',
-                              hintStyle: TextStyle(
-                                color: Color(0xFF9E9E9E),
-                                fontSize: 13.5,
-                              ),
-                              border: InputBorder.none,
-                              contentPadding: EdgeInsets.only(left: 20),
-                              suffixIcon: Padding(
-                                padding: EdgeInsets.only(right: 14),
-                                child: Icon(
-                                  Icons.search,
-                                  color: Color(0xFF757575),
-                                  size: 24,
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Container(
+                                height: 48,
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(24),
+                                  border: Border.all(
+                                    color: const Color(0xFFE2E4E8),
+                                    width: 1.2,
+                                  ),
                                 ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-
-                      // Bar Filter Program Studi UTY (Horizontal Chips)
-                      SizedBox(
-                        height: 36,
-                        child: ListView.separated(
-                          padding: const EdgeInsets.symmetric(horizontal: 20),
-                          scrollDirection: Axis.horizontal,
-                          itemCount: _prodiFilterList.length,
-                          separatorBuilder: (_, __) => const SizedBox(width: 8),
-                          itemBuilder: (context, index) {
-                            final prodi = _prodiFilterList[index];
-                            final isSelected = _selectedProdi == prodi;
-                            return VisuraPressScale(
-                              pressedScale: 0.94,
-                              child: GestureDetector(
-                                onTap: () =>
-                                    setState(() => _selectedProdi = prodi),
-                                child: AnimatedContainer(
-                                  duration: const Duration(milliseconds: 220),
-                                  curve: Curves.easeOutCubic,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 7,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: isSelected
-                                        ? const Color(0xFF145E53)
-                                        : Colors.white,
-                                    borderRadius: BorderRadius.circular(18),
-                                    border: Border.all(
-                                      color: isSelected
-                                          ? const Color(0xFF145E53)
-                                          : const Color(0xFFD6DBE2),
+                                child: TextField(
+                                  controller: _searchController,
+                                  textAlignVertical: TextAlignVertical.center,
+                                  onChanged: (val) =>
+                                      setState(() => _searchQuery = val.trim()),
+                                  decoration: const InputDecoration(
+                                    isDense: true,
+                                    hintText: 'Input NPM / Nama Mahasiswa',
+                                    hintStyle: TextStyle(
+                                      color: Color(0xFF9E9E9E),
+                                      fontSize: 13.5,
                                     ),
-                                    boxShadow: isSelected
-                                        ? [
-                                            BoxShadow(
-                                              color: const Color(0xFF145E53)
-                                                  .withValues(alpha: 0.3),
-                                              blurRadius: 4,
-                                              offset: const Offset(0, 2),
-                                            ),
-                                          ]
-                                        : [],
-                                  ),
-                                  child: Center(
-                                    child: Text(
-                                      prodi,
-                                      style: TextStyle(
-                                        color: isSelected
-                                            ? Colors.white
-                                            : const Color(0xFF616161),
-                                        fontSize: 12,
-                                        fontWeight: isSelected
-                                            ? FontWeight.bold
-                                            : FontWeight.w500,
+                                    border: InputBorder.none,
+                                    contentPadding: EdgeInsets.only(left: 20),
+                                    suffixIcon: Padding(
+                                      padding: EdgeInsets.only(right: 14),
+                                      child: Icon(
+                                        Icons.search,
+                                        color: Color(0xFF757575),
+                                        size: 24,
                                       ),
                                     ),
                                   ),
                                 ),
                               ),
-                            );
-                          },
+                            ),
+                            const SizedBox(width: 10),
+                            InkWell(
+                              borderRadius: BorderRadius.circular(16),
+                              onTap: _showFilterBottomSheet,
+                              child: Container(
+                                height: 48,
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 14),
+                                decoration: BoxDecoration(
+                                  color: hasActiveFilter
+                                      ? const Color(0xFF145E53)
+                                      : Colors.white,
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                    color: hasActiveFilter
+                                        ? const Color(0xFF145E53)
+                                        : const Color(0xFFE2E4E8),
+                                    width: 1.2,
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.filter_alt_outlined,
+                                      color: hasActiveFilter
+                                          ? Colors.white
+                                          : const Color(0xFF145E53),
+                                      size: 21,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      'Filter',
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.bold,
+                                        color: hasActiveFilter
+                                            ? Colors.white
+                                            : const Color(0xFF145E53),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
+
+                      if (hasActiveFilter)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  'Filter: ${_selectedProdi != 'Semua' ? _selectedProdi : _selectedFakultas}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFF145E53),
+                                  ),
+                                ),
+                              ),
+                              GestureDetector(
+                                onTap: () => setState(() {
+                                  _selectedFakultas = 'Semua';
+                                  _selectedProdi = 'Semua';
+                                }),
+                                child: const Text(
+                                  'Hapus',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                    color: Color(0xFFC02227),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       const SizedBox(height: 14),
 
-                      // Daftar Anggota Berdasarkan Pencarian & Filter Prodi
+                      // Daftar Anggota + Pull to Refresh
                       Expanded(
                         child: StreamBuilder<List>(
+                          key: ValueKey('members_stream_$_refreshSeed'),
                           stream: DatabaseService.getMembers(),
                           builder: (context, snapshot) {
                             final members = snapshot.data ?? [];
@@ -363,32 +595,51 @@ class _MemberListScreenState extends State<MemberListScreen> {
                                   m['nama']?.toString().toLowerCase() ?? '';
                               final npm =
                                   m['npm']?.toString().toLowerCase() ?? '';
-                              final prodi =
-                                  m['prodi']?.toString().toLowerCase() ?? '';
+                              final prodiRaw = m['prodi']?.toString() ?? '';
+                              final prodiLower = prodiRaw.toLowerCase();
                               final q = _searchQuery.toLowerCase();
 
                               final matchesQuery =
                                   nama.contains(q) || npm.contains(q);
-                              final matchesProdi = _selectedProdi == 'Semua' ||
-                                  prodi == _selectedProdi.toLowerCase();
 
-                              return matchesQuery && matchesProdi;
+                              bool matchesFakultas = true;
+                              if (_selectedFakultas != 'Semua') {
+                                final prodiList =
+                                    _fakultasProdiMap[_selectedFakultas] ?? [];
+                                matchesFakultas = prodiList.any(
+                                  (p) => p.toLowerCase() == prodiLower,
+                                );
+                              }
+
+                              final matchesProdi = _selectedProdi == 'Semua' ||
+                                  prodiLower == _selectedProdi.toLowerCase();
+
+                              return matchesQuery &&
+                                  matchesFakultas &&
+                                  matchesProdi;
                             }).toList();
 
-                            return AnimatedSwitcher(
-                              duration: const Duration(milliseconds: 240),
+                            return RefreshIndicator(
+                              color: const Color(0xFF145E53),
+                              onRefresh: _handleRefresh,
                               child: filtered.isEmpty
-                                  ? const Center(
-                                      key: ValueKey('empty_members'),
-                                      child: Text(
-                                        'Belum ada data anggota yang cocok.',
-                                        style: TextStyle(color: Colors.grey),
-                                      ),
+                                  ? ListView(
+                                      physics:
+                                          const AlwaysScrollableScrollPhysics(),
+                                      children: const [
+                                        SizedBox(height: 120),
+                                        Center(
+                                          child: Text(
+                                            'Belum ada data anggota yang cocok.',
+                                            style:
+                                                TextStyle(color: Colors.grey),
+                                          ),
+                                        ),
+                                      ],
                                     )
                                   : ListView.builder(
-                                      key: ValueKey(
-                                        'members_${_selectedProdi}_${filtered.length}',
-                                      ),
+                                      physics:
+                                          const AlwaysScrollableScrollPhysics(),
                                       padding: const EdgeInsets.fromLTRB(
                                         20,
                                         0,

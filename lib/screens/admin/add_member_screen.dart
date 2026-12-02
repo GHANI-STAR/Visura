@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:visura/core/widgets/visura_animations.dart';
 import '../../core/database/firebase_service.dart';
 import 'face_enrollment_screen.dart';
@@ -17,7 +18,6 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
   final TextEditingController _npmController = TextEditingController();
   final TextEditingController _tglController = TextEditingController();
 
-  // Daftar Program Studi UTY Lengkap
   final List<String> _daftarProdi = const [
     '-',
     'Informatika',
@@ -258,12 +258,13 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
                                 _buildFieldLabel('NPM'),
                                 _buildTextField(
                                   _npmController,
-                                  'Masukan NPM',
+                                  'Masukan NPM (Angka)',
                                   keyboardType: TextInputType.number,
+                                  inputFormatters: [
+                                    FilteringTextInputFormatter.digitsOnly,
+                                  ],
                                 ),
                                 const SizedBox(height: 14),
-
-                                // Dropdown Program Studi UTY
                                 _buildFieldLabel('Program Studi'),
                                 Container(
                                   height: 46,
@@ -306,7 +307,6 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
                                   ),
                                 ),
                                 const SizedBox(height: 14),
-
                                 _buildFieldLabel('Tanggal Lahir'),
                                 VisuraPressScale(
                                   pressedScale: 0.98,
@@ -314,9 +314,9 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
                                     borderRadius: BorderRadius.circular(10),
                                     onTap: _pickDate,
                                     child: Container(
-                                      height: 44,
+                                      height: 46,
                                       padding: const EdgeInsets.symmetric(
-                                        horizontal: 12,
+                                        horizontal: 14,
                                       ),
                                       decoration: BoxDecoration(
                                         color: Colors.white,
@@ -337,7 +337,7 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
                                                     _tglController.text.isEmpty
                                                         ? Colors.grey
                                                         : Colors.black87,
-                                                fontSize: 13,
+                                                fontSize: 13.5,
                                                 fontWeight: FontWeight.w500,
                                               ),
                                             ),
@@ -356,7 +356,6 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
                             ),
                           ),
                           const SizedBox(height: 22),
-
                           VisuraEntrance(
                             delay: const Duration(milliseconds: 160),
                             child: Column(
@@ -565,9 +564,11 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
     TextEditingController controller,
     String hint, {
     TextInputType? keyboardType,
+    List<TextInputFormatter>? inputFormatters,
   }) {
     return Container(
-      height: 44,
+      height: 46,
+      alignment: Alignment.center,
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(10),
@@ -576,16 +577,16 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
       child: TextField(
         controller: controller,
         keyboardType: keyboardType,
+        inputFormatters: inputFormatters,
         textAlignVertical: TextAlignVertical.center,
-        style: const TextStyle(fontSize: 14, color: Colors.black87),
+        style: const TextStyle(fontSize: 14, color: Colors.black87, height: 1.2),
         decoration: InputDecoration(
-          isDense: true,
           hintText: hint,
-          hintStyle: const TextStyle(color: Color(0xFF9E9E9E), fontSize: 13),
+          hintStyle: const TextStyle(color: Color(0xFF9E9E9E), fontSize: 13.5),
           border: InputBorder.none,
           contentPadding: const EdgeInsets.symmetric(
-            horizontal: 16,
-            vertical: 14,
+            horizontal: 14,
+            vertical: 11,
           ),
         ),
       ),

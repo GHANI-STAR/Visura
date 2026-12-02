@@ -23,12 +23,20 @@ class _FaceScanScreenState extends State<FaceScanScreen>
   CameraController? _controller;
   List<CameraDescription>? cameras;
   Timer? _autoScanTimer;
+  Timer? _cooldownTimer;
+
   bool _isCameraReady = false;
   bool _isProcessing = false;
+  bool _isFaceRejected = false;
+  bool _isUnpaidRejected = false;
+  String _statusBadgeText = 'Auto Scanner Aktif';
+  int _cooldownSeconds = 0;
+
   JsonMap? _recognizedMember;
   String? _scanAction;
   List<JsonMap> _registeredMembers = [];
   StreamSubscription? _membersSubscription;
+
   late AnimationController _animController;
   late Animation<double> _laserAnimation;
 
@@ -92,6 +100,9 @@ class _FaceScanScreenState extends State<FaceScanScreen>
     _autoScanTimer = Timer.periodic(const Duration(milliseconds: 1500), (_) {
       if (_isCameraReady &&
           !_isProcessing &&
+          _recognizedMember == null &&
+          !_isFaceRejected &&
+          !_isUnpaidRejected &&
           _controller != null &&
           _controller!.value.isInitialized) {
         _detectAndRecognizeFace();
@@ -99,10 +110,30 @@ class _FaceScanScreenState extends State<FaceScanScreen>
     });
   }
 
+  void _startCooldownCountdown(int seconds, VoidCallback onFinished) {
+    _cooldownTimer?.cancel();
+    setState(() => _cooldownSeconds = seconds);
+
+    _cooldownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_cooldownSeconds <= 1) {
+        timer.cancel();
+        setState(() => _cooldownSeconds = 0);
+        onFinished();
+      } else {
+        setState(() => _cooldownSeconds--);
+      }
+    });
+  }
+
   Future<void> _detectAndRecognizeFace() async {
-    // 1. Cek apakah daftar anggota ada isinya
     if (_registeredMembers.isEmpty) {
-      debugPrint('⚠️ Scanner: Belum ada data anggota yang terdaftar di database!');
+      if (mounted) {
+        setState(() => _statusBadgeText = 'Anggota Kosong');
+      }
       return;
     }
 
@@ -117,43 +148,96 @@ class _FaceScanScreenState extends State<FaceScanScreen>
           await FaceRecognitionService.extractEmbedding(bytes);
 
       if (currentEmbedding.isEmpty) {
-        debugPrint('⚠️ Scanner: Wajah tidak ditemukan dalam frame kamera.');
+        if (mounted && _statusBadgeText != 'Auto Scanner Aktif') {
+          setState(() => _statusBadgeText = 'Auto Scanner Aktif');
+        }
         return;
       }
 
-      // Gunakan threshold 0.60 agar lebih fleksibel di kondisi ruangan
+      if (mounted) {
+        setState(() => _statusBadgeText = 'Verifikasi...');
+      }
+
       final match = FaceRecognitionService.matchFace(
         currentEmbedding,
         _registeredMembers,
-        threshold: 0.60, // <-- DITURUNKAN DARI 0.70 KE 0.60
+        threshold: FaceRecognitionService.similarityThreshold,
       );
 
-      if (match != null && mounted) {
-        debugPrint('✅ Presensi Cocok: ${match['nama']} (NPM: ${match['npm']})');
+      if (!mounted) return;
+
+      if (match != null) {
+        final bool isLunas = match['lunas'] == true;
         _autoScanTimer?.cancel();
 
+        // Cek status iuran: jika belum bayar (lunas == false), blokir akses masuk
+        if (!isLunas) {
+          setState(() {
+            _recognizedMember = match;
+            _scanAction = null;
+            _isUnpaidRejected = true;
+            _isFaceRejected = false;
+            _statusBadgeText = 'Akses Ditolak';
+          });
+
+          _startCooldownCountdown(8, () {
+            if (!mounted) return;
+            setState(() {
+              _recognizedMember = null;
+              _scanAction = null;
+              _isUnpaidRejected = false;
+              _statusBadgeText = 'Auto Scanner Aktif';
+            });
+            _startContinuousFaceScanning();
+          });
+          return;
+        }
+
+        // Sudah lunas -> catat masuk / keluar bergantian & jeda 8 detik
         final action = await DatabaseService.recordVisitor(
           match['nama'],
           match['npm'],
           foto: match['foto'],
         );
 
+        if (!mounted) return;
         setState(() {
           _recognizedMember = match;
           _scanAction = action;
+          _isUnpaidRejected = false;
+          _isFaceRejected = false;
+          _statusBadgeText = 'Tercatat: $action';
         });
 
-        await Future.delayed(const Duration(seconds: 4));
-
-        if (mounted) {
+        _startCooldownCountdown(8, () {
+          if (!mounted) return;
           setState(() {
             _recognizedMember = null;
             _scanAction = null;
+            _statusBadgeText = 'Auto Scanner Aktif';
           });
           _startContinuousFaceScanning();
-        }
+        });
       } else {
-        debugPrint('❌ Wajah terdeteksi tapi belum melewati batas skor kemiripan.');
+        // Wajah tidak dikenali / belum terdaftar -> tolak & jeda 8 detik
+        _autoScanTimer?.cancel();
+
+        setState(() {
+          _recognizedMember = null;
+          _scanAction = null;
+          _isUnpaidRejected = false;
+          _isFaceRejected = true;
+          _statusBadgeText = 'Tidak Dikenali';
+        });
+
+        _startCooldownCountdown(8, () {
+          if (!mounted) return;
+          setState(() {
+            _isFaceRejected = false;
+            _statusBadgeText = 'Auto Scanner Aktif';
+          });
+          _startContinuousFaceScanning();
+        });
       }
     } catch (e) {
       debugPrint('Error proses pemindaian: $e');
@@ -253,6 +337,7 @@ class _FaceScanScreenState extends State<FaceScanScreen>
   @override
   void dispose() {
     _autoScanTimer?.cancel();
+    _cooldownTimer?.cancel();
     _membersSubscription?.cancel();
     _animController.dispose();
     _controller?.dispose();
@@ -261,6 +346,18 @@ class _FaceScanScreenState extends State<FaceScanScreen>
 
   @override
   Widget build(BuildContext context) {
+    final bool hasAlertCard = _recognizedMember != null || _isFaceRejected;
+    final bool isRejectedState = _isFaceRejected || _isUnpaidRejected;
+
+    final Color ovalBorderColor = _isUnpaidRejected || _isFaceRejected
+        ? const Color(0xFFFF5252)
+        : (_recognizedMember != null
+            ? const Color(0xFF00E676)
+            : const Color(0xFF145E53));
+
+    final Color badgeDotColor =
+        isRejectedState ? const Color(0xFFFF5252) : const Color(0xFF00E676);
+
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {
@@ -293,56 +390,71 @@ class _FaceScanScreenState extends State<FaceScanScreen>
                 children: [
                   Padding(
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 20, vertical: 12),
+                        horizontal: 16, vertical: 12),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Image.asset(
                           'assets/logo.png',
-                          height: 32,
+                          height: 30,
                           errorBuilder: (context, error, stackTrace) =>
                               const Text(
                             'Visura',
                             style: TextStyle(
                               color: Colors.white,
-                              fontSize: 22,
+                              fontSize: 20,
                               fontWeight: FontWeight.bold,
                             ),
                           ),
                         ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 14, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: Colors.black54,
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(color: Colors.white24),
-                          ),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 8,
-                                height: 8,
-                                decoration: const BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: Color(0xFF00E676),
-                                ),
+                        Flexible(
+                          child: Container(
+                            margin: const EdgeInsets.symmetric(horizontal: 8),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: isRejectedState
+                                  ? const Color(0xFFC02227)
+                                      .withValues(alpha: 0.85)
+                                  : Colors.black54,
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(
+                                color: isRejectedState
+                                    ? const Color(0xFFFF8A80)
+                                    : Colors.white24,
                               ),
-                              const SizedBox(width: 8),
-                              const Text(
-                                'Auto Scanner Aktif',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 8,
+                                  height: 8,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: badgeDotColor,
+                                  ),
                                 ),
-                              ),
-                            ],
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    _statusBadgeText,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                         IconButton(
                           icon: const Icon(Icons.close,
-                              color: Colors.white, size: 28),
+                              color: Colors.white, size: 26),
                           onPressed: _showExitKioskDialog,
                         ),
                       ],
@@ -353,20 +465,29 @@ class _FaceScanScreenState extends State<FaceScanScreen>
                     child: Stack(
                       alignment: Alignment.center,
                       children: [
-                        Container(
+                        AnimatedContainer(
+                          duration: const Duration(milliseconds: 250),
                           width: 270,
                           height: 350,
                           decoration: BoxDecoration(
                             borderRadius: BorderRadius.circular(160),
                             border: Border.all(
-                              color: _recognizedMember != null
-                                  ? const Color(0xFF00E676)
-                                  : const Color(0xFF145E53),
+                              color: ovalBorderColor,
                               width: 3.5,
                             ),
+                            boxShadow: isRejectedState
+                                ? [
+                                    BoxShadow(
+                                      color: const Color(0xFFC02227)
+                                          .withValues(alpha: 0.35),
+                                      blurRadius: 24,
+                                      spreadRadius: 4,
+                                    ),
+                                  ]
+                                : null,
                           ),
                         ),
-                        if (_recognizedMember == null)
+                        if (!hasAlertCard && !_isUnpaidRejected)
                           AnimatedBuilder(
                             animation: _laserAnimation,
                             builder: (context, child) {
@@ -394,7 +515,7 @@ class _FaceScanScreenState extends State<FaceScanScreen>
                     ),
                   ),
                   const SizedBox(height: 16),
-                  if (_recognizedMember == null)
+                  if (!hasAlertCard && !_isUnpaidRejected)
                     Container(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 20, vertical: 8),
@@ -404,8 +525,7 @@ class _FaceScanScreenState extends State<FaceScanScreen>
                       ),
                       child: const Text(
                         'Dekatkan wajah Anda ke kamera untuk presensi otomatis',
-                        style:
-                            TextStyle(color: Colors.white70, fontSize: 13),
+                        style: TextStyle(color: Colors.white70, fontSize: 13),
                       ),
                     ),
                   const Spacer(),
@@ -413,15 +533,261 @@ class _FaceScanScreenState extends State<FaceScanScreen>
                 ],
               ),
             ),
-            if (_recognizedMember != null)
+            if (_isUnpaidRejected && _recognizedMember != null)
+              Positioned(
+                left: 12,
+                right: 12,
+                bottom: 24,
+                child: _buildUnpaidRejectedCard(_recognizedMember!),
+              )
+            else if (_recognizedMember != null)
               Positioned(
                 left: 12,
                 right: 12,
                 bottom: 24,
                 child: _buildBottomIdentityCard(),
               ),
+            if (_isFaceRejected)
+              Positioned(
+                left: 12,
+                right: 12,
+                bottom: 24,
+                child: _buildRejectedWarningCard(),
+              ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildUnpaidRejectedCard(JsonMap member) {
+    final foto = member['foto']?.toString() ?? '';
+    final nama = member['nama'] ?? 'Mahasiswa';
+    final npm = member['npm'] ?? '-';
+    final kekurangan = member['kekurangan_iuran']?.toString();
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFC02227), width: 2),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x40C02227),
+            blurRadius: 20,
+            offset: Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              CircleAvatar(
+                radius: 24,
+                backgroundColor: const Color(0xFFFFEBEE),
+                backgroundImage: foto.isNotEmpty
+                    ? (foto.startsWith('http')
+                        ? NetworkImage(foto)
+                        : (kIsWeb
+                            ? NetworkImage(foto)
+                            : FileImage(File(foto)) as ImageProvider))
+                    : null,
+                child: foto.isEmpty
+                    ? const Icon(Icons.person_off_rounded,
+                        size: 28, color: Color(0xFFC02227))
+                    : null,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFC02227),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: const Text(
+                            'AKSES DITOLAK',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.bold,
+                              letterSpacing: 0.4,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFEBEE),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: const Text(
+                            'IURAN BELUM LUNAS',
+                            style: TextStyle(
+                              color: Color(0xFFC02227),
+                              fontSize: 9,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      '$nama ($npm)',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF1E1E1E),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      (kekurangan != null &&
+                              kekurangan.isNotEmpty &&
+                              kekurangan != '0')
+                          ? 'Belum bayar iuran (sisa Rp $kekurangan). Silakan bayar iuran terlebih dahulu sebelum masuk!'
+                          : 'Belum bayar iuran. Silakan bayar iuran terlebih dahulu sebelum masuk!',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: Color(0xFF424242),
+                        height: 1.3,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (_cooldownSeconds > 0) ...[
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFEBEE),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                'Peringatan tampil ${_cooldownSeconds} detik — Bayar iuran dulu untuk dapat masuk',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFFC02227),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRejectedWarningCard() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFC02227), width: 2),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x40C02227),
+            blurRadius: 20,
+            offset: Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFEBEE),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: const Icon(
+              Icons.gpp_bad_rounded,
+              color: Color(0xFFC02227),
+              size: 30,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFC02227),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: const Text(
+                        'AKSES DITOLAK',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 0.4,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      _cooldownSeconds > 0
+                          ? 'Scan ulang dalam ${_cooldownSeconds}d'
+                          : '',
+                      style: const TextStyle(
+                        fontSize: 10.5,
+                        color: Color(0xFF757575),
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 5),
+                const Text(
+                  'Wajah Tidak Dikenali / Belum Terdaftar',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF1E1E1E),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                const Text(
+                  'Pastikan pencahayaan cukup atau hubungi petugas perpustakaan untuk pendaftaran biometrik.',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: Color(0xFF555555),
+                    height: 1.3,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -445,6 +811,10 @@ class _FaceScanScreenState extends State<FaceScanScreen>
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: isMasuk ? const Color(0xFF1B6B5D) : const Color(0xFFC02227),
+          width: 1.5,
+        ),
         boxShadow: const [
           BoxShadow(
             color: Color(0x33000000),
@@ -453,206 +823,231 @@ class _FaceScanScreenState extends State<FaceScanScreen>
           ),
         ],
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Expanded(
-            flex: 38,
-            child: Row(
-              children: [
-                CircleAvatar(
-                  radius: 24,
-                  backgroundColor: const Color(0xFFDCE8F5),
-                  backgroundImage: foto.isNotEmpty
-                      ? (foto.startsWith('http')
-                          ? NetworkImage(foto)
-                          : (kIsWeb
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                flex: 38,
+                child: Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 24,
+                      backgroundColor: const Color(0xFFDCE8F5),
+                      backgroundImage: foto.isNotEmpty
+                          ? (foto.startsWith('http')
                               ? NetworkImage(foto)
-                              : FileImage(File(foto)) as ImageProvider))
-                      : null,
-                  child: foto.isEmpty
-                      ? const Icon(Icons.person,
-                          size: 28, color: Color(0xFF1B4965))
-                      : null,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        nama,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.black87,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'NPM: $npm',
-                        style: const TextStyle(
-                          fontSize: 10,
-                          color: Color(0xFF424242),
-                        ),
-                      ),
-                      Text(
-                        'Jurusan: $jurusan',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 10,
-                          color: Color(0xFF424242),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Container(
-            width: 1,
-            height: 64,
-            color: const Color(0xFFE2E4E8),
-            margin: const EdgeInsets.symmetric(horizontal: 8),
-          ),
-          Expanded(
-            flex: 25,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text(
-                  'Status Akses',
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    color: Color(0xFF333333),
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(vertical: 2.5),
-                  decoration: BoxDecoration(
-                    color: isMasuk
-                        ? const Color(0xFF1B6B5D)
-                        : const Color(0xFFC02227),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    isMasuk ? 'MASUK' : 'KELUAR',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
+                              : (kIsWeb
+                                  ? NetworkImage(foto)
+                                  : FileImage(File(foto)) as ImageProvider))
+                          : null,
+                      child: foto.isEmpty
+                          ? const Icon(Icons.person,
+                              size: 28, color: Color(0xFF1B4965))
+                          : null,
                     ),
-                  ),
-                ),
-                const SizedBox(height: 5),
-                const Text(
-                  'Status Iuran',
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    color: Color(0xFF333333),
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(vertical: 2.5),
-                  decoration: BoxDecoration(
-                    color: isLunas
-                        ? const Color(0xFF1B6B5D)
-                        : const Color(0xFFC02227),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    isLunas ? 'LUNAS' : 'BELUM',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Container(
-            width: 1,
-            height: 64,
-            color: const Color(0xFFE2E4E8),
-            margin: const EdgeInsets.symmetric(horizontal: 8),
-          ),
-          Expanded(
-            flex: 37,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text(
-                  'Buku Dipinjam',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.black87,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                if (borrowedBooks.isEmpty)
-                  const Text(
-                    'Tidak ada pinjaman',
-                    style: TextStyle(fontSize: 9.5, color: Colors.grey),
-                  )
-                else ...[
-                  Text(
-                    '1. ${borrowedBooks[0]['judul'] ?? 'Buku'}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 9.5,
-                      color: Colors.black87,
-                    ),
-                  ),
-                  const Text(
-                    'Terlambat',
-                    style: TextStyle(
-                      fontSize: 8.5,
-                      color: Color(0xFFE53935),
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  if (borrowedBooks.length > 1) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      '2. ${borrowedBooks[1]['judul'] ?? 'Buku'}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 9.5,
-                        color: Colors.black87,
-                      ),
-                    ),
-                    const Text(
-                      'Sisa 2 hari',
-                      style: TextStyle(
-                        fontSize: 8.5,
-                        color: Color(0xFF757575),
-                        fontWeight: FontWeight.w500,
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            nama,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.black87,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'NPM: $npm',
+                            style: const TextStyle(
+                              fontSize: 10,
+                              color: Color(0xFF424242),
+                            ),
+                          ),
+                          Text(
+                            'Jurusan: $jurusan',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 10,
+                              color: Color(0xFF424242),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
-                ],
-              ],
-            ),
+                ),
+              ),
+              Container(
+                width: 1,
+                height: 64,
+                color: const Color(0xFFE2E4E8),
+                margin: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              Expanded(
+                flex: 25,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      'Status Akses',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: Color(0xFF333333),
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(vertical: 2.5),
+                      decoration: BoxDecoration(
+                        color: isMasuk
+                            ? const Color(0xFF1B6B5D)
+                            : const Color(0xFFC02227),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        isMasuk ? 'MASUK' : 'KELUAR',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    const Text(
+                      'Status Iuran',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: Color(0xFF333333),
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(vertical: 2.5),
+                      decoration: BoxDecoration(
+                        color: isLunas
+                            ? const Color(0xFF1B6B5D)
+                            : const Color(0xFFC02227),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        isLunas ? 'LUNAS' : 'BELUM',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                width: 1,
+                height: 64,
+                color: const Color(0xFFE2E4E8),
+                margin: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              Expanded(
+                flex: 37,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      'Buku Dipinjam',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.black87,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    if (borrowedBooks.isEmpty)
+                      const Text(
+                        'Tidak ada pinjaman',
+                        style: TextStyle(fontSize: 9.5, color: Colors.grey),
+                      )
+                    else ...[
+                      Text(
+                        '1. ${borrowedBooks[0]['judul'] ?? 'Buku'}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 9.5,
+                          color: Colors.black87,
+                        ),
+                      ),
+                      const Text(
+                        'Terlambat',
+                        style: TextStyle(
+                          fontSize: 8.5,
+                          color: Color(0xFFE53935),
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (borrowedBooks.length > 1) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          '2. ${borrowedBooks[1]['judul'] ?? 'Buku'}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 9.5,
+                            color: Colors.black87,
+                          ),
+                        ),
+                        const Text(
+                          'Sisa 2 hari',
+                          style: TextStyle(
+                            fontSize: 8.5,
+                            color: Color(0xFF757575),
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ],
+                ),
+              ),
+            ],
           ),
+          if (_cooldownSeconds > 0) ...[
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF3F5F7),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                'Jeda ${_cooldownSeconds} detik — Scan berikutnya akan tercatat sebagai ${isMasuk ? "KELUAR" : "MASUK"}',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF0F364E),
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );

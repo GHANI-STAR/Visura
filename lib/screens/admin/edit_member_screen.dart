@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:visura/core/widgets/visura_animations.dart';
 import '../../core/database/firebase_service.dart';
 import 'face_enrollment_screen.dart';
@@ -16,6 +17,30 @@ class EditMemberScreen extends StatefulWidget {
 
 class _EditMemberScreenState extends State<EditMemberScreen> {
   late Map<String, dynamic> _currentMember;
+
+  static const List<String> _daftarProdi = [
+    '-',
+    'Informatika',
+    'Sistem Informasi',
+    'Teknik Komputer',
+    'Sains Data',
+    'Teknik Sipil',
+    'Arsitektur',
+    'Perencanaan Wilayah & Kota',
+    'Teknik Industri',
+    'Teknik Elektro',
+    'Bisnis Digital',
+    'Manajemen',
+    'Akuntansi',
+    'Ilmu Komunikasi',
+    'Hubungan Internasional',
+    'Psikologi',
+    'Sastra Inggris',
+    'Hukum',
+    'D3 Sistem Informasi',
+    'D3 Akuntansi',
+    'D4 Manajemen Informatika',
+  ];
 
   @override
   void initState() {
@@ -75,9 +100,15 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
   void _openEditDialog() {
     final namaCtrl = TextEditingController(text: _currentMember['nama']);
     final npmCtrl = TextEditingController(text: _currentMember['npm']);
-    final prodiCtrl = TextEditingController(text: _currentMember['prodi']);
     final tglCtrl =
         TextEditingController(text: _currentMember['tanggal_lahir']);
+
+    final rawProdi = _currentMember['prodi']?.toString() ?? '-';
+    final List<String> prodiOptions = _daftarProdi.contains(rawProdi)
+        ? _daftarProdi
+        : [rawProdi, ..._daftarProdi];
+    String selectedProdi = rawProdi.isEmpty ? '-' : rawProdi;
+
     String editPhoto = _currentMember['foto']?.toString() ?? '';
     List<double>? editEmbedding = _currentMember['face_embedding'] != null
         ? List<double>.from(_currentMember['face_embedding'])
@@ -125,8 +156,7 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                           pressedScale: 0.88,
                           child: InkWell(
                             onTap: () async {
-                              final res =
-                                  await Navigator.push(
+                              final res = await Navigator.push(
                                 context,
                                 VisuraRoute(
                                   page: FaceEnrollmentScreen(
@@ -172,12 +202,30 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                   ),
                   TextField(
                     controller: npmCtrl,
-                    decoration: const InputDecoration(labelText: 'NPM'),
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    decoration: const InputDecoration(labelText: 'NPM (Angka)'),
                   ),
-                  TextField(
-                    controller: prodiCtrl,
+                  DropdownButtonFormField<String>(
+                    value: selectedProdi,
+                    isExpanded: true,
                     decoration:
                         const InputDecoration(labelText: 'Program Studi'),
+                    items: prodiOptions.map((String prodi) {
+                      return DropdownMenuItem<String>(
+                        value: prodi,
+                        child: Text(
+                          prodi,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 14),
+                        ),
+                      );
+                    }).toList(),
+                    onChanged: (val) {
+                      if (val != null) {
+                        setModalState(() => selectedProdi = val);
+                      }
+                    },
                   ),
                   TextField(
                     controller: tglCtrl,
@@ -247,10 +295,11 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                   final updated = {
                     'nama': namaCtrl.text.trim(),
                     'npm': npmCtrl.text.trim(),
-                    'prodi': prodiCtrl.text.trim(),
+                    'prodi': selectedProdi,
                     'tanggal_lahir': tglCtrl.text.trim(),
                     'foto': editPhoto,
                     'face_embedding': editEmbedding,
+                    'embedding': editEmbedding,
                     'biometrik_terdaftar':
                         editEmbedding != null || editPhoto.isNotEmpty,
                   };
