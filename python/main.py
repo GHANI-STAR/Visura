@@ -4,6 +4,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from .firebase_config import db
 from fastapi.middleware.cors import CORSMiddleware
+from werkzeug.security import check_password_hash, generate_password_hash
 
 app = FastAPI(
     title="Library Face Scan Backend",
@@ -18,6 +19,180 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# ==========================================
+# PYDANTIC MODELS UNTUK AUTH ADMIN
+# ==========================================
+class AdminRegisterRequest(BaseModel):
+  username: str
+  email: str
+  nama: str
+  password: str
+
+
+class AdminLoginRequest(BaseModel):
+  username: str  # Bisa diisi username atau email
+  password: str
+
+
+class ForgotPasswordRequest(BaseModel):
+  email: str
+
+
+class ResetPasswordRequest(BaseModel):
+  email: str
+  reset_code: str
+  new_password: str
+
+
+# ==========================================
+# 4. ENDPOINT AUTENTIKASI ADMIN (LOGIN & LUPA PASSWORD)
+# ==========================================
+
+
+@app.post("/admin/register")
+def register_admin(admin: AdminRegisterRequest):
+  """Endpoint untuk membuat akun admin pertama kali (password otomatis di-hash)"""
+  try:
+    # Cek apakah username atau email sudah terpakai
+    existing_user = (
+        db.collection("admins").where("username", "==", admin.username).get()
+    )
+    existing_email = (
+        db.collection("admins").where("email", "==", admin.email).get()
+    )
+
+    if len(existing_user) > 0 or len(existing_email) > 0:
+      raise HTTPException(
+          status_code=400, detail="Username atau Email sudah terdaftar"
+      )
+
+    doc_ref = db.collection("admins").document()
+    doc_ref.set({
+        "username": admin.username,
+        "email": admin.email,
+        "nama": admin.nama,
+        "password": generate_password_hash(admin.password),  # Hash password
+        "reset_code": None,
+    })
+
+    return {
+        "status": "success",
+        "id": doc_ref.id,
+        "message": "Akun admin berhasil dibuat",
+    }
+  except HTTPException:
+    raise
+  except Exception as e:
+    raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/admin/login")
+def login_admin(login_data: AdminLoginRequest):
+  """Endpoint Login Admin menggunakan Username atau Email"""
+  try:
+    # Cari berdasarkan username dulu
+    docs = (
+        db.collection("admins")
+        .where("username", "==", login_data.username)
+        .get()
+    )
+
+    # Jika tidak ketemu, cari berdasarkan email
+    if len(docs) == 0:
+      docs = (
+          db.collection("admins")
+          .where("email", "==", login_data.username)
+          .get()
+      )
+
+    if len(docs) == 0:
+      raise HTTPException(status_code=401, detail="Akun admin tidak ditemukan")
+
+    admin_doc = docs[0]
+    admin_dict = admin_doc.to_dict()
+
+    # Verifikasi kecocokan password
+    if not check_password_hash(admin_dict["password"], login_data.password):
+      raise HTTPException(status_code=401, detail="Password salah")
+
+    return {
+        "status": "success",
+        "message": "Login berhasil",
+        "admin": {
+            "id": admin_doc.id,
+            "username": admin_dict["username"],
+            "email": admin_dict["email"],
+            "nama": admin_dict["nama"],
+        },
+    }
+  except HTTPException:
+    raise
+  except Exception as e:
+    raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/admin/forgot-password")
+def forgot_password(req: ForgotPasswordRequest):
+  """Tahap 1 Lupa Password: Cek email & buat kode reset 6 digit"""
+  try:
+    docs = db.collection("admins").where("email", "==", req.email).get()
+    if len(docs) == 0:
+      raise HTTPException(status_code=404, detail="Email tidak terdaftar")
+
+    admin_doc = docs[0]
+    # Generate kode OTP 6 digit
+    kode_otp = str(random.randint(100000, 999999))
+
+    # Simpan kode OTP ke dokumen admin di Firestore
+    db.collection("admins").document(admin_doc.id).update(
+        {"reset_code": kode_otp}
+    )
+
+    # Catatan: Di lingkungan produksi, kode_otp dikirim via SMTP/Email.
+    # Untuk tahap development, kita kembalikan di response agar mudah diuji di Flutter.
+    return {
+        "status": "success",
+        "message": "Kode verifikasi berhasil dibuat",
+        "dev_otp": kode_otp,
+    }
+  except HTTPException:
+    raise
+  except Exception as e:
+    raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/admin/reset-password")
+def reset_password(req: ResetPasswordRequest):
+  """Tahap 2 Lupa Password: Verifikasi kode & simpan password baru"""
+  try:
+    docs = db.collection("admins").where("email", "==", req.email).get()
+    if len(docs) == 0:
+      raise HTTPException(status_code=404, detail="Email tidak ditemukan")
+
+    admin_doc = docs[0]
+    admin_dict = admin_doc.to_dict()
+
+    if (
+        not admin_dict.get("reset_code")
+        or admin_dict.get("reset_code") != req.reset_code
+    ):
+      raise HTTPException(status_code=400, detail="Kode verifikasi salah")
+
+    # Update password baru (di-hash) dan hapus reset_code
+    db.collection("admins").document(admin_doc.id).update({
+        "password": generate_password_hash(req.new_password),
+        "reset_code": None,
+    })
+
+    return {
+        "status": "success",
+        "message": "Password berhasil diperbarui. Silakan login kembali.",
+    }
+  except HTTPException:
+    raise
+  except Exception as e:
+    raise HTTPException(status_code=500, detail=str(e))
 
 # ==========================================
 # PYDANTIC MODELS (Validasi Data Masuk)

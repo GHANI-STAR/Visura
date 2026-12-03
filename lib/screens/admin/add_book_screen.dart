@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:visura/core/widgets/visura_animations.dart';
 import '../../core/database/firebase_service.dart';
 import 'camera_capture_screen.dart';
 
@@ -38,6 +39,7 @@ class _AddBookScreenState extends State<AddBookScreen> {
 
   String _selectedKategori = '-';
   String? _coverPath;
+  int _shakeCount = 0;
   final ImagePicker _picker = ImagePicker();
 
   @override
@@ -61,23 +63,33 @@ class _AddBookScreenState extends State<AddBookScreen> {
           child: Wrap(
             children: [
               ListTile(
-                leading: const Icon(Icons.camera_alt_rounded, color: Color(0xFF145E53)),
+                leading: const Icon(
+                  Icons.camera_alt_rounded,
+                  color: Color(0xFF145E53),
+                ),
                 title: const Text('Buka Kamera Langsung'),
                 onTap: () async {
                   Navigator.pop(context);
                   final photoPath = await Navigator.push<String>(
                     context,
-                    MaterialPageRoute(builder: (context) => const CameraCaptureScreen()),
+                    VisuraRoute(
+                      page: const CameraCaptureScreen(),
+                      type: VisuraTransitionType.slideUp,
+                    ),
                   );
                   if (photoPath != null) setState(() => _coverPath = photoPath);
                 },
               ),
               ListTile(
-                leading: const Icon(Icons.folder_open_rounded, color: Color(0xFF145E53)),
+                leading: const Icon(
+                  Icons.folder_open_rounded,
+                  color: Color(0xFF145E53),
+                ),
                 title: const Text('Pilih dari File / Galeri'),
                 onTap: () async {
                   Navigator.pop(context);
-                  final picked = await _picker.pickImage(source: ImageSource.gallery);
+                  final picked =
+                      await _picker.pickImage(source: ImageSource.gallery);
                   if (picked != null) setState(() => _coverPath = picked.path);
                 },
               ),
@@ -89,7 +101,9 @@ class _AddBookScreenState extends State<AddBookScreen> {
   }
 
   Future<void> _saveBook() async {
-    if (_judulController.text.trim().isEmpty || _kodeController.text.trim().isEmpty) {
+    if (_judulController.text.trim().isEmpty ||
+        _kodeController.text.trim().isEmpty) {
+      setState(() => _shakeCount++);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Judul dan Kode Buku wajib diisi!'),
@@ -102,16 +116,23 @@ class _AddBookScreenState extends State<AddBookScreen> {
     final newBook = {
       'judul': _judulController.text.trim(),
       'kode': _kodeController.text.trim(),
-      'penulis': _penulisController.text.trim().isEmpty ? 'Anonim' : _penulisController.text.trim(),
+      'penulis': _penulisController.text.trim().isEmpty
+          ? 'Anonim'
+          : _penulisController.text.trim(),
       'kategori': _selectedKategori,
-      'tahun_terbit': _tahunController.text.trim().isEmpty ? '2024' : _tahunController.text.trim(),
+      'tahun_terbit': _tahunController.text.trim().isEmpty
+          ? '2024'
+          : _tahunController.text.trim(),
       'deskripsi': _deskripsiController.text.trim(),
       'cover': _coverPath ?? '',
     };
 
     await DatabaseService.addBook(newBook);
     if (!mounted) return;
-    Navigator.pop(context, 'Buku "${_judulController.text.trim()}" berhasil disimpan!');
+    Navigator.pop(
+      context,
+      'Buku "${_judulController.text.trim()}" berhasil disimpan!',
+    );
   }
 
   @override
@@ -135,13 +156,24 @@ class _AddBookScreenState extends State<AddBookScreen> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    IconButton(
-                      icon: const Icon(Icons.arrow_back, color: Colors.white, size: 26),
-                      onPressed: () => Navigator.pop(context),
+                    VisuraPressScale(
+                      pressedScale: 0.88,
+                      child: IconButton(
+                        icon: const Icon(
+                          Icons.arrow_back,
+                          color: Colors.white,
+                          size: 26,
+                        ),
+                        onPressed: () => Navigator.pop(context),
+                      ),
                     ),
                     const Text(
                       'Tambah Buku',
-                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.white),
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
                     ),
                     const SizedBox(width: 40),
                   ],
@@ -159,137 +191,224 @@ class _AddBookScreenState extends State<AddBookScreen> {
                   ),
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.fromLTRB(20, 22, 20, 30),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        InkWell(
-                          borderRadius: BorderRadius.circular(18),
-                          onTap: _showImagePickerModal,
-                          child: Container(
-                            height: 180,
-                            width: double.infinity,
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(18),
-                              border: Border.all(color: const Color(0xFF145E53), width: 1.5),
+                    child: VisuraShake(
+                      shakeCount: _shakeCount,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          VisuraEntrance(
+                            delay: const Duration(milliseconds: 60),
+                            child: VisuraPressScale(
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(18),
+                                onTap: _showImagePickerModal,
+                                child: Container(
+                                  height: 180,
+                                  width: double.infinity,
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(18),
+                                    border: Border.all(
+                                      color: const Color(0xFF145E53),
+                                      width: 1.5,
+                                    ),
+                                  ),
+                                  child: AnimatedSwitcher(
+                                    duration: const Duration(milliseconds: 260),
+                                    child: _coverPath != null
+                                        ? ClipRRect(
+                                            key: ValueKey(_coverPath),
+                                            borderRadius:
+                                                BorderRadius.circular(16),
+                                            child: SizedBox(
+                                              width: double.infinity,
+                                              height: double.infinity,
+                                              child: kIsWeb
+                                                  ? Image.network(
+                                                      _coverPath!,
+                                                      fit: BoxFit.cover,
+                                                    )
+                                                  : Image.file(
+                                                      File(_coverPath!),
+                                                      fit: BoxFit.cover,
+                                                    ),
+                                            ),
+                                          )
+                                        : const Column(
+                                            key: ValueKey('no_cover'),
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            children: [
+                                              Icon(
+                                                Icons.camera_alt,
+                                                size: 62,
+                                                color: Color(0xFF145E53),
+                                              ),
+                                              SizedBox(height: 12),
+                                              Text(
+                                                'Upload Cover Buku',
+                                                style: TextStyle(
+                                                  fontWeight: FontWeight.bold,
+                                                  fontSize: 14,
+                                                  color: Colors.black87,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                  ),
+                                ),
+                              ),
                             ),
-                            child: _coverPath != null
-                                ? ClipRRect(
-                                    borderRadius: BorderRadius.circular(16),
-                                    child: kIsWeb
-                                        ? Image.network(_coverPath!, fit: BoxFit.cover)
-                                        : Image.file(File(_coverPath!), fit: BoxFit.cover),
-                                  )
-                                : const Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
+                          ),
+                          const SizedBox(height: 22),
+                          VisuraEntrance(
+                            delay: const Duration(milliseconds: 120),
+                            child: Column(
+                              children: [
+                                _buildFormRow(
+                                  'Judul',
+                                  _judulController,
+                                  'Input Judul Buku',
+                                ),
+                                _buildFormRow(
+                                  'Kode',
+                                  _kodeController,
+                                  'Input Kode Buku',
+                                  keyboardType: TextInputType.number,
+                                ),
+                                _buildFormRow(
+                                  'Penulis',
+                                  _penulisController,
+                                  'Input Nama Penulis',
+                                ),
+
+                                // Baris Dropdown Kategori Buku
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 12),
+                                  child: Row(
                                     children: [
-                                      Icon(Icons.camera_alt, size: 62, color: Color(0xFF145E53)),
-                                      SizedBox(height: 12),
-                                      Text(
-                                        'Upload Cover Buku',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 14,
-                                          color: Colors.black87,
+                                      const SizedBox(
+                                        width: 100,
+                                        child: Text(
+                                          'Kategori',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 13.5,
+                                            color: Colors.black87,
+                                          ),
+                                        ),
+                                      ),
+                                      Expanded(
+                                        child: Container(
+                                          height: 46,
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 14,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: Colors.white,
+                                            borderRadius:
+                                                BorderRadius.circular(12),
+                                            border: Border.all(
+                                              color: const Color(0xFFD6DBE2),
+                                            ),
+                                          ),
+                                          child: DropdownButtonHideUnderline(
+                                            child: DropdownButton<String>(
+                                              value: _selectedKategori,
+                                              isExpanded: true,
+                                              icon: const Icon(
+                                                Icons
+                                                    .keyboard_arrow_down_rounded,
+                                                color: Color(0xFF145E53),
+                                              ),
+                                              style: const TextStyle(
+                                                fontSize: 13.5,
+                                                color: Colors.black87,
+                                                fontWeight: FontWeight.w500,
+                                              ),
+                                              items: _daftarKategori
+                                                  .map((String kat) {
+                                                return DropdownMenuItem<String>(
+                                                  value: kat,
+                                                  child: Text(kat),
+                                                );
+                                              }).toList(),
+                                              onChanged: (String? newVal) {
+                                                if (newVal != null) {
+                                                  setState(() =>
+                                                      _selectedKategori =
+                                                          newVal);
+                                                }
+                                              },
+                                            ),
+                                          ),
                                         ),
                                       ),
                                     ],
                                   ),
-                          ),
-                        ),
-                        const SizedBox(height: 22),
-                        _buildFormRow('Judul', _judulController, 'Input Judul Buku'),
-                        _buildFormRow('Kode', _kodeController, 'Input Kode Buku',
-                            keyboardType: TextInputType.number),
-                        _buildFormRow('Penulis', _penulisController, 'Input Nama Penulis'),
-
-                        // Baris Dropdown Kategori Buku
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: Row(
-                            children: [
-                              const SizedBox(
-                                width: 100,
-                                child: Text(
-                                  'Kategori',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 13.5,
-                                    color: Colors.black87,
-                                  ),
                                 ),
-                              ),
-                              Expanded(
-                                child: Container(
-                                  height: 46,
-                                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white,
-                                    borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(color: const Color(0xFFD6DBE2)),
+
+                                _buildFormRow(
+                                  'Tahun Terbit',
+                                  _tahunController,
+                                  'Input Tahun Terbit',
+                                  keyboardType: TextInputType.number,
+                                ),
+                                _buildFormRow(
+                                  'Deskripsi',
+                                  _deskripsiController,
+                                  'Input Deskripsi',
+                                  maxLines: 3,
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 24),
+                          VisuraEntrance(
+                            delay: const Duration(milliseconds: 180),
+                            child: VisuraPressScale(
+                              child: Container(
+                                width: double.infinity,
+                                height: 50,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(25),
+                                  gradient: const LinearGradient(
+                                    colors: [
+                                      Color(0xFF0F364E),
+                                      Color(0xFF145E53),
+                                    ],
                                   ),
-                                  child: DropdownButtonHideUnderline(
-                                    child: DropdownButton<String>(
-                                      value: _selectedKategori,
-                                      isExpanded: true,
-                                      icon: const Icon(
-                                        Icons.keyboard_arrow_down_rounded,
-                                        color: Color(0xFF145E53),
-                                      ),
-                                      style: const TextStyle(
-                                        fontSize: 13.5,
-                                        color: Colors.black87,
-                                        fontWeight: FontWeight.w500,
-                                      ),
-                                      items: _daftarKategori.map((String kat) {
-                                        return DropdownMenuItem<String>(
-                                          value: kat,
-                                          child: Text(kat),
-                                        );
-                                      }).toList(),
-                                      onChanged: (String? newVal) {
-                                        if (newVal != null) {
-                                          setState(() => _selectedKategori = newVal);
-                                        }
-                                      },
+                                  boxShadow: const [
+                                    BoxShadow(
+                                      color: Colors.black26,
+                                      blurRadius: 6,
+                                      offset: Offset(0, 3),
+                                    ),
+                                  ],
+                                ),
+                                child: ElevatedButton(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: Colors.transparent,
+                                    shadowColor: Colors.transparent,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(25),
+                                    ),
+                                  ),
+                                  onPressed: _saveBook,
+                                  child: const Text(
+                                    'Simpan Buku Baru',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.bold,
                                     ),
                                   ),
                                 ),
                               ),
-                            ],
-                          ),
-                        ),
-
-                        _buildFormRow('Tahun Terbit', _tahunController, 'Input Tahun Terbit',
-                            keyboardType: TextInputType.number),
-                        _buildFormRow('Deskripsi', _deskripsiController, 'Input Deskripsi', maxLines: 3),
-                        const SizedBox(height: 24),
-                        Container(
-                          width: double.infinity,
-                          height: 50,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(25),
-                            gradient: const LinearGradient(
-                              colors: [Color(0xFF0F364E), Color(0xFF145E53)],
-                            ),
-                            boxShadow: const [
-                              BoxShadow(color: Colors.black26, blurRadius: 6, offset: Offset(0, 3)),
-                            ],
-                          ),
-                          child: ElevatedButton(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: Colors.transparent,
-                              shadowColor: Colors.transparent,
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(25)),
-                            ),
-                            onPressed: _saveBook,
-                            child: const Text(
-                              'Simpan Buku Baru',
-                              style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -311,13 +430,18 @@ class _AddBookScreenState extends State<AddBookScreen> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Row(
-        crossAxisAlignment: maxLines > 1 ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+        crossAxisAlignment:
+            maxLines > 1 ? CrossAxisAlignment.start : CrossAxisAlignment.center,
         children: [
           SizedBox(
             width: 100,
             child: Text(
               label,
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Colors.black87),
+              style: const TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: 13.5,
+                color: Colors.black87,
+              ),
             ),
           ),
           Expanded(
@@ -336,7 +460,10 @@ class _AddBookScreenState extends State<AddBookScreen> {
                 decoration: InputDecoration(
                   isDense: true,
                   hintText: hint,
-                  hintStyle: const TextStyle(color: Color(0xFFB0B6C1), fontSize: 13),
+                  hintStyle: const TextStyle(
+                    color: Color(0xFFB0B6C1),
+                    fontSize: 13,
+                  ),
                   border: InputBorder.none,
                   contentPadding: const EdgeInsets.symmetric(vertical: 12),
                 ),
