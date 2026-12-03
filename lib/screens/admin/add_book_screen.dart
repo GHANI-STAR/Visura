@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:visura/core/widgets/visura_animations.dart';
 import '../../core/database/firebase_service.dart';
@@ -17,27 +18,35 @@ class _AddBookScreenState extends State<AddBookScreen> {
   final _judulController = TextEditingController();
   final _kodeController = TextEditingController();
   final _penulisController = TextEditingController();
-  final _tahunController = TextEditingController();
   final _deskripsiController = TextEditingController();
 
   final List<String> _daftarKategori = const [
     '-',
-    'Informatika & Komputer',
-    'Sains & Teknologi',
-    'Teknik & Rekayasa',
+    'Arsitektur & Desain',
     'Ekonomi & Bisnis',
-    'Sosial & Politik',
+    'Ensiklopedia & Referensi',
+    'Hukum',
+    'Informatika & Komputer',
     'Komunikasi & Media',
     'Psikologi & Humaniora',
-    'Hukum',
-    'Arsitektur & Desain',
+    'Sains & Teknologi',
     'Sastra & Fiksi',
-    'Ensiklopedia & Referensi',
+    'Sosial & Politik',
+    'Teknik & Rekayasa',
     'Tugas Akhir / Skripsi',
     'Umum',
   ];
 
+  late final List<String> _daftarTahun = [
+    '-',
+    ...List.generate(
+      DateTime.now().year - 1989,
+      (index) => '${DateTime.now().year - index}',
+    ),
+  ];
+
   String _selectedKategori = '-';
+  String _selectedTahun = '-';
   String? _coverPath;
   int _shakeCount = 0;
   final ImagePicker _picker = ImagePicker();
@@ -47,7 +56,6 @@ class _AddBookScreenState extends State<AddBookScreen> {
     _judulController.dispose();
     _kodeController.dispose();
     _penulisController.dispose();
-    _tahunController.dispose();
     _deskripsiController.dispose();
     super.dispose();
   }
@@ -120,9 +128,7 @@ class _AddBookScreenState extends State<AddBookScreen> {
           ? 'Anonim'
           : _penulisController.text.trim(),
       'kategori': _selectedKategori,
-      'tahun_terbit': _tahunController.text.trim().isEmpty
-          ? '2024'
-          : _tahunController.text.trim(),
+      'tahun_terbit': _selectedTahun,
       'deskripsi': _deskripsiController.text.trim(),
       'cover': _coverPath ?? '',
     };
@@ -275,6 +281,9 @@ class _AddBookScreenState extends State<AddBookScreen> {
                                   _kodeController,
                                   'Input Kode Buku',
                                   keyboardType: TextInputType.number,
+                                  inputFormatters: [
+                                    FilteringTextInputFormatter.digitsOnly,
+                                  ],
                                 ),
                                 _buildFormRow(
                                   'Penulis',
@@ -282,78 +291,30 @@ class _AddBookScreenState extends State<AddBookScreen> {
                                   'Input Nama Penulis',
                                 ),
 
-                                // Baris Dropdown Kategori Buku
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 12),
-                                  child: Row(
-                                    children: [
-                                      const SizedBox(
-                                        width: 100,
-                                        child: Text(
-                                          'Kategori',
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 13.5,
-                                            color: Colors.black87,
-                                          ),
-                                        ),
-                                      ),
-                                      Expanded(
-                                        child: Container(
-                                          height: 46,
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 14,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: Colors.white,
-                                            borderRadius:
-                                                BorderRadius.circular(12),
-                                            border: Border.all(
-                                              color: const Color(0xFFD6DBE2),
-                                            ),
-                                          ),
-                                          child: DropdownButtonHideUnderline(
-                                            child: DropdownButton<String>(
-                                              value: _selectedKategori,
-                                              isExpanded: true,
-                                              icon: const Icon(
-                                                Icons
-                                                    .keyboard_arrow_down_rounded,
-                                                color: Color(0xFF145E53),
-                                              ),
-                                              style: const TextStyle(
-                                                fontSize: 13.5,
-                                                color: Colors.black87,
-                                                fontWeight: FontWeight.w500,
-                                              ),
-                                              items: _daftarKategori
-                                                  .map((String kat) {
-                                                return DropdownMenuItem<String>(
-                                                  value: kat,
-                                                  child: Text(kat),
-                                                );
-                                              }).toList(),
-                                              onChanged: (String? newVal) {
-                                                if (newVal != null) {
-                                                  setState(() =>
-                                                      _selectedKategori =
-                                                          newVal);
-                                                }
-                                              },
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
+                                // Dropdown Kategori Buku
+                                _buildDropdownRow(
+                                  label: 'Kategori',
+                                  value: _selectedKategori,
+                                  items: _daftarKategori,
+                                  onChanged: (val) {
+                                    if (val != null) {
+                                      setState(() => _selectedKategori = val);
+                                    }
+                                  },
                                 ),
 
-                                _buildFormRow(
-                                  'Tahun Terbit',
-                                  _tahunController,
-                                  'Input Tahun Terbit',
-                                  keyboardType: TextInputType.number,
+                                // Dropdown Tahun Terbit Buku
+                                _buildDropdownRow(
+                                  label: 'Tahun Terbit',
+                                  value: _selectedTahun,
+                                  items: _daftarTahun,
+                                  onChanged: (val) {
+                                    if (val != null) {
+                                      setState(() => _selectedTahun = val);
+                                    }
+                                  },
                                 ),
+
                                 _buildFormRow(
                                   'Deskripsi',
                                   _deskripsiController,
@@ -420,12 +381,72 @@ class _AddBookScreenState extends State<AddBookScreen> {
     );
   }
 
+  Widget _buildDropdownRow({
+    required String label,
+    required String value,
+    required List<String> items,
+    required ValueChanged<String?> onChanged,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 100,
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: 13.5,
+                color: Colors.black87,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Container(
+              height: 46,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFD6DBE2)),
+              ),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  value: value,
+                  isExpanded: true,
+                  icon: const Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    color: Color(0xFF145E53),
+                  ),
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    color: Colors.black87,
+                    fontWeight: FontWeight.w500,
+                  ),
+                  items: items.map((String item) {
+                    return DropdownMenuItem<String>(
+                      value: item,
+                      child: Text(item),
+                    );
+                  }).toList(),
+                  onChanged: onChanged,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildFormRow(
     String label,
     TextEditingController controller,
     String hint, {
     int maxLines = 1,
     TextInputType? keyboardType,
+    List<TextInputFormatter>? inputFormatters,
   }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -456,6 +477,7 @@ class _AddBookScreenState extends State<AddBookScreen> {
                 controller: controller,
                 maxLines: maxLines,
                 keyboardType: keyboardType,
+                inputFormatters: inputFormatters,
                 style: const TextStyle(fontSize: 13.5),
                 decoration: InputDecoration(
                   isDense: true,

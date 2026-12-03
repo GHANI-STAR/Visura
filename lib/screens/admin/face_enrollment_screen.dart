@@ -1,185 +1,3 @@
-// import 'package:flutter/material.dart';
-// import 'package:camera/camera.dart';
-// import '../../core/services/face_recognition_service.dart';
-
-// class FaceEnrollmentScreen extends StatefulWidget {
-//   const FaceEnrollmentScreen({super.key});
-
-//   @override
-//   State<FaceEnrollmentScreen> createState() => _FaceEnrollmentScreenState();
-// }
-
-// class _FaceEnrollmentScreenState extends State<FaceEnrollmentScreen> {
-//   CameraController? _controller;
-//   List<CameraDescription>? _cameras;
-//   bool _isInit = false;
-//   bool _isCapturing = false;
-
-//   @override
-//   void initState() {
-//     super.initState();
-//     _setupCamera();
-//   }
-
-//   Future<void> _setupCamera() async {
-//     try {
-//       _cameras = await availableCameras();
-//       if (_cameras != null && _cameras!.isNotEmpty) {
-//         final frontCam = _cameras!.firstWhere(
-//           (c) => c.lensDirection == CameraLensDirection.front,
-//           orElse: () => _cameras!.first,
-//         );
-
-//         _controller = CameraController(
-//           frontCam,
-//           ResolutionPreset.medium,
-//           enableAudio: false,
-//         );
-
-//         await _controller!.initialize();
-//         if (mounted) setState(() => _isInit = true);
-//       }
-//     } catch (e) {
-//       debugPrint('Kamera tidak dapat diakses: $e');
-//     }
-//   }
-
-//   Future<void> _captureAndProcessFace() async {
-//     if (_controller == null || !_controller!.value.isInitialized || _isCapturing) return;
-
-//     setState(() => _isCapturing = true);
-
-//     try {
-//       final XFile photo = await _controller!.takePicture();
-//       final bytes = await photo.readAsBytes();
-
-//       final embedding = await FaceRecognitionService.extractEmbedding(bytes);
-
-//       if (!mounted) return;
-
-//       Navigator.pop(context, {
-//         'photoPath': photo.path,
-//         'embedding': embedding,
-//       });
-//     } catch (e) {
-//       if (mounted) {
-//         ScaffoldMessenger.of(context).showSnackBar(
-//           SnackBar(content: Text('Gagal merekam wajah: $e'), backgroundColor: Colors.red),
-//         );
-//       }
-//     } finally {
-//       if (mounted) setState(() => _isCapturing = false);
-//     }
-//   }
-
-//   @override
-//   void dispose() {
-//     _controller?.dispose();
-//     super.dispose();
-//   }
-
-//   @override
-//   Widget build(BuildContext context) {
-//     return Scaffold(
-//       backgroundColor: Colors.black,
-//       body: Stack(
-//         children: [
-//           if (_isInit && _controller != null)
-//             SizedBox.expand(
-//               child: FittedBox(
-//                 fit: BoxFit.cover,
-//                 child: SizedBox(
-//                   width: _controller!.value.previewSize?.height ?? 1,
-//                   height: _controller!.value.previewSize?.width ?? 1,
-//                   child: CameraPreview(_controller!),
-//                 ),
-//               ),
-//             )
-//           else
-//             const Center(
-//               child: Column(
-//                 mainAxisSize: MainAxisSize.min,
-//                 children: [
-//                   CircularProgressIndicator(color: Color(0xFF145E53)),
-//                   SizedBox(height: 16),
-//                   Text('Menyiapkan sensor kamera...', style: TextStyle(color: Colors.white)),
-//                 ],
-//               ),
-//             ),
-
-//           SafeArea(
-//             child: Column(
-//               children: [
-//                 Padding(
-//                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-//                   child: Row(
-//                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
-//                     children: [
-//                       IconButton(
-//                         icon: const Icon(Icons.arrow_back, color: Colors.white, size: 28),
-//                         onPressed: () => Navigator.pop(context),
-//                       ),
-//                       const Text(
-//                         'Pindai Biometrik Wajah',
-//                         style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
-//                       ),
-//                       const SizedBox(width: 48),
-//                     ],
-//                   ),
-//                 ),
-//                 const Spacer(),
-
-//                 Container(
-//                   width: 250,
-//                   height: 330,
-//                   decoration: BoxDecoration(
-//                     borderRadius: BorderRadius.circular(160),
-//                     border: Border.all(color: const Color(0xFF145E53), width: 3.5),
-//                   ),
-//                 ),
-//                 const SizedBox(height: 16),
-//                 Container(
-//                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-//                   decoration: BoxDecoration(
-//                     color: Colors.black54,
-//                     borderRadius: BorderRadius.circular(20),
-//                   ),
-//                   child: const Text(
-//                     'Posisikan wajah Anda tepat di dalam bingkai oval',
-//                     style: TextStyle(color: Colors.white, fontSize: 13),
-//                   ),
-//                 ),
-//                 const Spacer(),
-
-//                 Padding(
-//                   padding: const EdgeInsets.only(bottom: 36),
-//                   child: GestureDetector(
-//                     onTap: _isCapturing ? null : _captureAndProcessFace,
-//                     child: Container(
-//                       height: 76,
-//                       width: 76,
-//                       decoration: BoxDecoration(
-//                         shape: BoxShape.circle,
-//                         border: Border.all(color: Colors.white, width: 4),
-//                         color: _isCapturing ? Colors.grey : const Color(0xFF145E53),
-//                       ),
-//                       child: _isCapturing
-//                           ? const Center(child: CircularProgressIndicator(color: Colors.white))
-//                           : const Icon(Icons.camera_alt, color: Colors.white, size: 36),
-//                     ),
-//                   ),
-//                 ),
-//               ],
-//             ),
-//           ),
-//         ],
-//       ),
-//     );
-//   }
-// }
-
-import 'dart:io';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:camera/camera.dart';
 import '../../core/services/face_recognition_service.dart';
@@ -191,7 +9,6 @@ typedef JsonMap = Map<String, dynamic>;
 
 class FaceEnrollmentScreen extends StatefulWidget {
   final String? memberName;
-  // Parameter dijadikan opsional agar tidak memicu error di add_member & edit_member screen
   const FaceEnrollmentScreen({super.key, this.memberName});
 
   @override
@@ -201,6 +18,7 @@ class FaceEnrollmentScreen extends StatefulWidget {
 class _FaceEnrollmentScreenState extends State<FaceEnrollmentScreen> {
   CameraController? _cameraController;
   List<CameraDescription>? _cameras;
+  CameraLensDirection _currentDirection = CameraLensDirection.front;
   bool _isCameraReady = false;
   bool _isProcessing = false;
 
@@ -231,27 +49,46 @@ class _FaceEnrollmentScreenState extends State<FaceEnrollmentScreen> {
 
   Future<void> _initCamera() async {
     try {
-      _cameras = await availableCameras();
+      _cameras ??= await availableCameras();
       if (_cameras != null && _cameras!.isNotEmpty) {
-        final frontCam = _cameras!.firstWhere(
-          (c) => c.lensDirection == CameraLensDirection.front,
+        final selectedCam = _cameras!.firstWhere(
+          (c) => c.lensDirection == _currentDirection,
           orElse: () => _cameras!.first,
         );
 
-        _cameraController = CameraController(
-          frontCam,
+        final oldController = _cameraController;
+        if (mounted) {
+          setState(() => _isCameraReady = false);
+        }
+        await oldController?.dispose();
+
+        final newController = CameraController(
+          selectedCam,
           ResolutionPreset.medium,
           enableAudio: false,
         );
+        _cameraController = newController;
 
-        await _cameraController!.initialize();
-        if (mounted) {
+        await newController.initialize();
+        if (mounted && _cameraController == newController) {
           setState(() => _isCameraReady = true);
         }
       }
     } catch (e) {
       debugPrint('Kamera gagal diinisialisasi: $e');
     }
+  }
+
+  Future<void> _switchCamera() async {
+    if (_isProcessing || _cameras == null || _cameras!.length < 2) return;
+
+    setState(() {
+      _currentDirection = _currentDirection == CameraLensDirection.front
+          ? CameraLensDirection.back
+          : CameraLensDirection.front;
+    });
+
+    await _initCamera();
   }
 
   Future<void> _captureCurrentAngle() async {
@@ -274,7 +111,7 @@ class _FaceEnrollmentScreenState extends State<FaceEnrollmentScreen> {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               content: Text(
-                  'Wajah tidak terdeteksi jelas! Pastikan pencahayaan cukup.'),
+                  'Wajah tidak terdeteksi jelas! Pastikan pencahayaan cukup & wajah tidak terlalu miring.'),
               backgroundColor: Color(0xFFC02227),
             ),
           );
@@ -290,14 +127,17 @@ class _FaceEnrollmentScreenState extends State<FaceEnrollmentScreen> {
           _currentStep++;
         });
       } else {
-        // 3 Sudut selesai: mengembalikan data yang kompatibel baik dengan format lama maupun baru
+        // 3 Sudut selesai: gabungkan 3 vektor pose menjadi 1 template L2
+        final averagedTemplate =
+            FaceRecognitionService.makeTemplate(_extractedEmbeddings);
+
         if (mounted) {
           Navigator.pop(context, {
             'photoPath': _capturedPhotoPaths[0],
             'foto': _capturedPhotoPaths[0],
             'mainPhotoPath': _capturedPhotoPaths[0],
             'allPhotoPaths': _capturedPhotoPaths,
-            'embedding': _extractedEmbeddings[0],
+            'embedding': averagedTemplate,
             'embeddings': _extractedEmbeddings,
           });
         }
@@ -327,6 +167,7 @@ class _FaceEnrollmentScreenState extends State<FaceEnrollmentScreen> {
     final titleText = widget.memberName != null
         ? 'Perekaman Wajah: ${widget.memberName}'
         : 'Perekaman Wajah (3 Sudut)';
+    final canSwitchCamera = (_cameras?.length ?? 0) > 1;
 
     return Scaffold(
       body: Container(
@@ -382,7 +223,7 @@ class _FaceEnrollmentScreenState extends State<FaceEnrollmentScreen> {
                   child: CircularProgressIndicator(color: Colors.white70),
                 ),
 
-              // Header Atas
+              // Header Atas + Tombol Ganti Kamera
               Positioned(
                 top: 8,
                 left: 8,
@@ -407,7 +248,15 @@ class _FaceEnrollmentScreenState extends State<FaceEnrollmentScreen> {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 48),
+                    if (canSwitchCamera)
+                      IconButton(
+                        tooltip: 'Ganti Kamera Depan/Belakang',
+                        icon: const Icon(Icons.cameraswitch_rounded,
+                            color: Colors.white, size: 24),
+                        onPressed: _isProcessing ? null : _switchCamera,
+                      )
+                    else
+                      const SizedBox(width: 48),
                   ],
                 ),
               ),
