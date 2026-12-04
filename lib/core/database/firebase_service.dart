@@ -1,9 +1,189 @@
 import 'dart:async';
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_core/firebase_core.dart';
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import '../services/api_servicec.dart';
+
+typedef JsonMap = Map<String, dynamic>;
 
 class DatabaseService {
+  static String get baseUrl => ApiService.baseUrl;
+
+  static bool get isFirebaseReady => true;
+
+  static List<JsonMap> _membersList = [];
+  static List<JsonMap> _booksList = [];
+  static List<JsonMap> _visitorLogsList = [];
+  static JsonMap _currentStats = {
+    'total_pengunjung': '0',
+    'buku_dipinjam': '0',
+    'buku_lewat': '0',
+    'buku_tenggat': '0',
+    'tenggat': '0',
+    'tunggakan_iuran': '0',
+  };
+
+  static final StreamController<JsonMap> _statsController =
+      StreamController<JsonMap>.broadcast();
+  static final StreamController<List<JsonMap>> _visitorLogsController =
+      StreamController<List<JsonMap>>.broadcast();
+  static final StreamController<List<JsonMap>> _membersController =
+      StreamController<List<JsonMap>>.broadcast();
+  static final StreamController<List<JsonMap>> _booksController =
+      StreamController<List<JsonMap>>.broadcast();
+
+  static Timer? _pollingTimer;
+
+  static void _ensurePolling() {
+    _pollingTimer ??= Timer.periodic(const Duration(seconds: 5), (_) {
+      refreshAll();
+    });
+  }
+
+  static Future<void> refreshAll() async {
+    await Future.wait([
+      fetchMembers(),
+      fetchBooks(),
+      fetchVisitorLogs(),
+      fetchDashboardStats(),
+    ]);
+  }
+
+  // ==========================================
+  // 1. AUTENTIKASI ADMIN
+  // ==========================================
+  static Future<JsonMap> loginAdmin(String username, String password) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/admin/login'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'username': username, 'password': password}),
+    );
+    final data = jsonDecode(res.body) as JsonMap;
+    if (res.statusCode == 200) return data;
+    throw Exception(data['detail'] ?? 'Login gagal');
+  }
+
+  static Future<JsonMap> registerAdmin({
+    required String username,
+    required String email,
+    required String nama,
+    required String password,
+  }) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/admin/register'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'username': username,
+        'email': email,
+        'nama': nama,
+        'password': password,
+      }),
+    );
+    final data = jsonDecode(res.body) as JsonMap;
+    if (res.statusCode == 200) return data;
+    throw Exception(data['detail'] ?? 'Registrasi gagal');
+  }
+
+  static Future<String> forgotPassword(String email) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/admin/forgot-password'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'email': email}),
+    );
+    final data = jsonDecode(res.body) as JsonMap;
+    if (res.statusCode == 200) return data['message'].toString();
+    throw Exception(data['detail'] ?? 'Gagal mengirim kode OTP');
+  }
+
+  static Future<String> resetPassword({
+    required String email,
+    required String resetCode,
+    required String newPassword,
+  }) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/admin/reset-password'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'email': email,
+        'reset_code': resetCode,
+        'new_password': newPassword,
+      }),
+    );
+    final data = jsonDecode(res.body) as JsonMap;
+    if (res.statusCode == 200) return data['message'].toString();
+    throw Exception(data['detail'] ?? 'Reset password gagal');
+  }
+
+  // ==========================================
+  // 2. STATISTIK DASHBOARD & VISITOR LOGS
+  // ==========================================
+  static Future<void> fetchDashboardStats() async {
+    try {
+      final res = await http.get(Uri.parse('$baseUrl/stats'));
+      if (res.statusCode == 200) {
+        _currentStats = JsonMap.from(jsonDecode(res.body));
+        _statsController.add(JsonMap.from(_currentStats));
+      }
+    } catch (e) {
+      debugPrint('Error fetchDashboardStats: $e');
+    }
+  }
+
+  static Stream<JsonMap> getDashboardStats() {
+    _ensurePolling();
+    Future.microtask(() {
+      _statsController.add(JsonMap.from(_currentStats));
+      fetchDashboardStats();
+    });
+    return _statsController.stream;
+  }
+
+  static Future<void> fetchVisitorLogs() async {
+    try {
+      final res = await http.get(Uri.parse('$baseUrl/visitor-logs'));
+      if (res.statusCode == 200) {
+        final List<dynamic> decoded = jsonDecode(res.body);
+        _visitorLogsList = decoded.map((e) => JsonMap.from(e)).toList();
+        _visitorLogsController.add(List<JsonMap>.from(_visitorLogsList));
+      }
+    } catch (e) {
+      debugPrint('Error fetchVisitorLogs: $e');
+    }
+  }
+
+  static Stream<List<JsonMap>> getVisitorLogs() {
+    _ensurePolling();
+    Future.microtask(() {
+      _visitorLogsController.add(List<JsonMap>.from(_visitorLogsList));
+      fetchVisitorLogs();
+    });
+    return _visitorLogsController.stream;
+  }
+
+  static Future<String> recordVisitor(
+    String nama,
+    String npm, {
+    String? foto,
+  }) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/scan-face'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'nama': nama,
+        'npm': npm,
+        'foto': foto ?? '',
+      }),
+    );
+    final data = jsonDecode(res.body) as JsonMap;
+    if (res.statusCode == 200) {
+      await fetchVisitorLogs();
+      await fetchDashboardStats();
+      return data['aksi']?.toString() ?? 'Mengunjungi';
+    } else {
+      throw Exception(data['detail'] ?? 'Gagal mencatat presensi');
+    }
+  }
+
   static bool isMemberInside(String npm) {
     final cleanNpm = npm.trim();
     for (var log in _visitorLogsList) {
@@ -16,344 +196,263 @@ class DatabaseService {
   }
 
   static int getActiveVisitorsCount() {
-    final Set<String> insideNPMs = {};
-    final Set<String> evaluatedNPMs = {};
+    return int.tryParse(_currentStats['total_pengunjung']?.toString() ?? '0') ?? 0;
+  }
 
-    for (var log in _visitorLogsList) {
-      final npm = log['npm']?.toString().trim() ?? '';
-      if (npm.isEmpty || evaluatedNPMs.contains(npm)) continue;
-
-      evaluatedNPMs.add(npm);
-      final aksi = log['aksi']?.toString().trim().toLowerCase() ?? '';
-      if (aksi == 'mengunjungi' || aksi == 'masuk') {
-        insideNPMs.add(npm);
+  // ==========================================
+  // 3. MANAJEMEN ANGGOTA & LANGGANAN
+  // ==========================================
+  static Future<void> fetchMembers() async {
+    try {
+      final res = await http.get(Uri.parse('$baseUrl/members'));
+      if (res.statusCode == 200) {
+        final List<dynamic> decoded = jsonDecode(res.body);
+        _membersList = decoded.map((e) => JsonMap.from(e)).toList();
+        _membersController.add(List<JsonMap>.from(_membersList));
       }
+    } catch (e) {
+      debugPrint('Error fetchMembers: $e');
     }
-    return insideNPMs.length;
-  }
-  static bool get isFirebaseReady => Firebase.apps.isNotEmpty;
-
-  static final _statsController = StreamController<Map<String, dynamic>>.broadcast();
-  static Map<String, dynamic> _currentStats = {
-    'total_pengunjung': '0',
-    'buku_dipinjam': '0',
-    'buku_lewat': '0',
-    'tunggakan_iuran': '0',
-  };
-
-  static void _updateStats() {
-    int totalBorrowed = 0;
-    for (var member in _membersList) {
-      final list = (member['borrowed_books'] ?? member['borrowed books']) as List? ?? [];
-      totalBorrowed += list.length;
-    }
-
-    final overdueCountStr = getoverdueCount().toString();
-
-    _currentStats['buku_dipinjam'] = totalBorrowed.toString();
-    
-    _currentStats['buku_lewat'] = overdueCountStr;
-    _currentStats['buku_tenggat'] = overdueCountStr;
-    _currentStats['tenggat'] = overdueCountStr;
-    
-    _currentStats['tunggakan_iuran'] =
-        _membersList.where((m) => m['lunas'] == false).length.toString();
-    _currentStats['total_pengunjung'] = getActiveVisitorsCount().toString();
-
-    _statsController.add(Map.from(_currentStats));
   }
 
-  static Timer? _statsTimer;
-  static Stream<Map<String, dynamic>> getDashboardStats() {
-    _statsTimer ??= Timer.periodic(const Duration(seconds: 10), (_) => _updateStats());
-    Future.microtask(() => _updateStats());
-    return _statsController.stream;
-  }
-
-  static final _visitorLogsController = StreamController<List<Map<String, dynamic>>>.broadcast();
-  static final List<Map<String, dynamic>> _visitorLogsList = [];
-  static final Set<String> _activeInsideNPMs = {};
-
-  static Stream<List<Map<String, dynamic>>> getVisitorLogs() {
-    Future.microtask(() => _visitorLogsController.add(List.from(_visitorLogsList)));
-    return _visitorLogsController.stream;
-  }
-
-  static Future<String> recordVisitor(String nama, String npm, {String? foto}) async {
-    final now = DateTime.now();
-    final timeStr = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
-    final bool isInside = _activeInsideNPMs.contains(npm);
-    final String aksi = isInside ? 'Keluar' : 'Mengunjungi';
-
-    if (isInside) {
-      _activeInsideNPMs.remove(npm);
-    } else {
-      _activeInsideNPMs.add(npm);
-    }
-
-    String memberPhoto = foto ?? '';
-    if (memberPhoto.isEmpty) {
-      final found = _membersList.firstWhere(
-        (m) => m['npm'].toString().trim() == npm.trim(),
-        orElse: () => {},
-      );
-      memberPhoto = found['foto']?.toString() ?? '';
-    }
-
-    final newLog = {
-      'aksi': aksi,
-      'user': '${nama}_$npm',
-      'nama': nama,
-      'npm': npm,
-      'foto': memberPhoto,
-      'waktu': timeStr,
-    };
-
-    _visitorLogsList.insert(0, newLog);
-    _visitorLogsController.add(List.from(_visitorLogsList));
-    _updateStats();
-
-    return aksi;
-  }
-
-  static final _membersController = StreamController<List<Map<String, dynamic>>>.broadcast();
-  static final List<Map<String, dynamic>> _membersList = [
-    // {
-    //   'id': 'mem_1',
-    //   'nama': 'Gibran Rakabuming',
-    //   'npm': '5240411167',
-    //   'prodi': 'Marketing',
-    //   'tanggal_lahir': '6 Juli 1967',
-    //   'lunas': true,
-    //   'foto': '',
-    //   'biometrik_terdaftar': true,
-    //   'borrowed_books': <Map<String, dynamic>>[
-    //     {
-    //       'kode': '67676767',
-    //       'judul': 'Super Maharaja King Afif Murtadho',
-    //       'borrowed_at': DateTime.now().subtract(const Duration(minutes: 3)).toIso8601String(),
-    //     },
-    //   ],
-    //   'kekurangan_iuran': '0',
-    // },
-    // {
-    //   'id': 'mem_2',
-    //   'nama': 'Adam Zidane',
-    //   'npm': '5240411161',
-    //   'prodi': 'Informatika',
-    //   'tanggal_lahir': '12 Agustus 2004',
-    //   'lunas': false,
-    //   'foto': '',
-    //   'biometrik_terdaftar': false,
-    //   'borrowed_books': <Map<String, dynamic>>[],
-    //   'kekurangan_iuran': '2,000',
-    //   'tagihan': '2.000,00',
-    // },
-  ];
-
-  static Stream<List<Map<String, dynamic>>> getMembers() {
-    Future.microtask(() => _membersController.add(List.from(_membersList)));
+  static Stream<List<JsonMap>> getMembers() {
+    _ensurePolling();
+    Future.microtask(() {
+      _membersController.add(List<JsonMap>.from(_membersList));
+      fetchMembers();
+    });
     return _membersController.stream;
   }
 
-  static Future<void> addMember(Map<String, dynamic> data) async {
-    final newMember = {
-      ...data,
-      'id': 'mem_${DateTime.now().millisecondsSinceEpoch}',
-      'lunas': false, 
-      'kekurangan_iuran': '2,000',
-      'tagihan': '2.000,00',
-      'borrowed_books': <Map<String, dynamic>>[],
+  static Future<void> addMember(JsonMap data) async {
+    final payload = {
+      'nama': data['nama'] ?? '',
+      'npm': data['npm'] ?? '',
+      'prodi': data['prodi'] ?? '',
+      'tanggal_lahir': data['tanggal_lahir'] ?? '',
+      'lunas': true,
+      'nominal_bayar': data['nominal_bayar'] ?? 0,
+      'foto': data['foto'] ?? '',
+      'biometrik_terdaftar': data['biometrik_terdaftar'] ?? false,
     };
-    _membersList.insert(0, newMember);
-    _membersController.add(List.from(_membersList));
-    _updateStats();
+
+    final res = await http.post(
+      Uri.parse('$baseUrl/members'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode(payload),
+    );
+    if (res.statusCode == 200) {
+      await fetchMembers();
+      await fetchDashboardStats();
+    } else {
+      final err = jsonDecode(res.body) as JsonMap;
+      throw Exception(err['detail'] ?? 'Gagal menambah anggota');
+    }
   }
 
-  static Future<void> updateMember(String id, Map<String, dynamic> data) async {
-    final index = _membersList.indexWhere((m) => m['id'] == id);
-    if (index != -1) {
-      _membersList[index] = {..._membersList[index], ...data};
-      _membersController.add(List.from(_membersList));
-      _updateStats();
+  static Future<void> updateMember(String id, JsonMap data) async {
+    final res = await http.put(
+      Uri.parse('$baseUrl/members/$id'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode(data),
+    );
+    if (res.statusCode == 200) {
+      await fetchMembers();
+      await fetchDashboardStats();
+    } else {
+      throw Exception('Gagal memperbarui anggota');
     }
   }
 
   static Future<void> deleteMember(String id) async {
-    _membersList.removeWhere((m) => m['id'] == id);
-    _membersController.add(List.from(_membersList));
-    _updateStats();
+    final res = await http.delete(Uri.parse('$baseUrl/members/$id'));
+    if (res.statusCode == 200) {
+      await fetchMembers();
+      await fetchDashboardStats();
+    } else {
+      throw Exception('Gagal menghapus anggota');
+    }
   }
 
   static Future<void> resetSemesterSubscriptions() async {
-    for (var member in _membersList) {
-      member['lunas'] = false;
-      member['kekurangan_iuran'] = '2,000';
-      member['tagihan'] = '2.000,00';
+    final res = await http.post(Uri.parse('$baseUrl/members/reset-semester'));
+    if (res.statusCode == 200) {
+      await fetchMembers();
+      await fetchDashboardStats();
     }
-    _membersController.add(List.from(_membersList));
-    _updateStats();
   }
 
-  static Stream<List<Map<String, dynamic>>> getUnpaidMembers() {
+  static Stream<List<JsonMap>> getUnpaidMembers() {
     return getMembers().map((list) => list.where((m) => m['lunas'] == false).toList());
   }
 
-  static Future<void> paySubscription(String id, String method) async {
-    await updateMember(id, {'lunas': true, 'kekurangan_iuran': '0'});
+  static Future<void> paySubscription(
+    String id,
+    String method, {
+    int nominalBayar = 0,
+  }) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/members/$id/renew'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'nominal_bayar': nominalBayar}),
+    );
+    if (res.statusCode == 200) {
+      await fetchMembers();
+      await fetchDashboardStats();
+    } else {
+      throw Exception('Gagal memperpanjang langganan');
+    }
   }
 
-  static final _booksController = StreamController<List<Map<String, dynamic>>>.broadcast();
-  static final List<Map<String, dynamic>> _booksList = [
-    // {
-    //   'id': 'book_1',
-    //   'judul': 'Super Maharaja King Afif Murtadho',
-    //   'kode': '67676767',
-    //   'penulis': 'Odhatrum Fifa',
-    //   'kategori': 'Pendadaran',
-    //   'tahun_terbit': '2067',
-    //   'deskripsi': 'Kisah seorang pewaris terkenal yang dijuluki King Fif, dengan fokus pada sejarah perjalanan dia.',
-    //   'cover': '',
-    // },
-    // {
-    //   'id': 'book_2',
-    //   'judul': 'Indonesia Emas Islam ala Prabowo',
-    //   'kode': '17081945',
-    //   'penulis': 'Prabowo Subianto',
-    //   'kategori': 'Sosial Politik',
-    //   'tahun_terbit': '2024',
-    //   'deskripsi': 'Gagasan besar menuju era keemasan Indonesia dengan fondasi kebangsaan dan nilai luhur.',
-    //   'cover': '',
-    // },
-  ];
+  // ==========================================
+  // 4. KATALOG BUKU & PEMINJAMAN
+  // ==========================================
+  static Future<void> fetchBooks() async {
+    try {
+      final res = await http.get(Uri.parse('$baseUrl/books'));
+      if (res.statusCode == 200) {
+        final List<dynamic> decoded = jsonDecode(res.body);
+        _booksList = decoded.map((e) => JsonMap.from(e)).toList();
+        _booksController.add(List<JsonMap>.from(_booksList));
+      }
+    } catch (e) {
+      debugPrint('Error fetchBooks: $e');
+    }
+  }
 
-  static Stream<List<Map<String, dynamic>>> getBooks() {
-    Future.microtask(() => _booksController.add(List.from(_booksList)));
+  static Stream<List<JsonMap>> getBooks() {
+    _ensurePolling();
+    Future.microtask(() {
+      _booksController.add(List<JsonMap>.from(_booksList));
+      fetchBooks();
+    });
     return _booksController.stream;
   }
 
-  static Future<void> addBook(Map<String, dynamic> data) async {
-    final newBook = {
-      ...data,
-      'id': 'book_${DateTime.now().millisecondsSinceEpoch}',
-    };
-    _booksList.insert(0, newBook);
-    _booksController.add(List.from(_booksList));
+  static Future<void> addBook(JsonMap data) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/books'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode(data),
+    );
+    if (res.statusCode == 200) {
+      await fetchBooks();
+    } else {
+      throw Exception('Gagal menambah buku');
+    }
   }
 
-  static Future<void> updateBook(String id, Map<String, dynamic> data) async {
-    final index = _booksList.indexWhere((b) => b['id'] == id);
-    if (index != -1) {
-      _booksList[index] = {..._booksList[index], ...data};
-      _booksController.add(List.from(_booksList));
+  static Future<void> updateBook(String id, JsonMap data) async {
+    final res = await http.put(
+      Uri.parse('$baseUrl/books/$id'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode(data),
+    );
+    if (res.statusCode == 200) {
+      await fetchBooks();
+    } else {
+      throw Exception('Gagal memperbarui buku');
     }
   }
 
   static Future<void> deleteBook(String id) async {
-    _booksList.removeWhere((b) => b['id'] == id);
-    _booksController.add(List.from(_booksList));
+    final res = await http.delete(Uri.parse('$baseUrl/books/$id'));
+    if (res.statusCode == 200) {
+      await fetchBooks();
+    } else {
+      throw Exception('Gagal menghapus buku');
+    }
   }
 
-  static Future<String?> borrowBookToMember(String memberId, Map<String, dynamic> bookData) async {
-    final memberIndex = _membersList.indexWhere((m) => m['id'] == memberId);
-    if (memberIndex == -1) return 'Mahasiswa tidak ditemukan!';
-
-    final member = _membersList[memberIndex];
-    List<dynamic> rawList = member['borrowed_books'] ?? [];
-    List<Map<String, dynamic>> borrowed = rawList.map((e) => Map<String, dynamic>.from(e)).toList();
-
-    if (borrowed.any((b) => b['kode'] == bookData['kode'])) {
-      return 'Mahasiswa ini sedang meminjam buku ini!';
+  static Future<String?> borrowBookToMember(
+    String memberId,
+    JsonMap bookData, {
+    String? dueAt,
+  }) async {
+    try {
+      final res = await http.post(
+        Uri.parse('$baseUrl/members/$memberId/borrow'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'kode': bookData['kode'],
+          'judul': bookData['judul'],
+          if (dueAt != null) 'due_at': dueAt,
+        }),
+      );
+      if (res.statusCode == 200) {
+        await fetchMembers();
+        await fetchDashboardStats();
+        return null;
+      } else {
+        final err = jsonDecode(res.body) as JsonMap;
+        return err['detail']?.toString() ?? 'Gagal meminjam buku';
+      }
+    } catch (e) {
+      return 'Koneksi server gagal: $e';
     }
-
-    borrowed.add({
-      'kode': bookData['kode'],
-      'judul': bookData['judul'],
-      'borrowed_at': DateTime.now().toIso8601String(),
-    });
-
-    _membersList[memberIndex]['borrowed_books'] = borrowed;
-    _membersController.add(List.from(_membersList));
-    _updateStats();
-    return null;
   }
 
-  static Future<String?> returnBookFromMember(String memberId, String bookKode) async {
-    final memberIndex = _membersList.indexWhere((m) => m['id'] == memberId);
-    if (memberIndex == -1) return 'Mahasiswa tidak ditemukan!';
-
-    final member = _membersList[memberIndex];
-    List<dynamic> rawList = member['borrowed_books'] ?? [];
-    List<Map<String, dynamic>> borrowed = rawList.map((e) => Map<String, dynamic>.from(e)).toList();
-
-    final bookIndex = borrowed.indexWhere((b) => b['kode'] == bookKode);
-    if (bookIndex == -1) {
-      return 'Mahasiswa ini tidak sedang meminjam buku ini!';
+  static Future<String?> returnBookFromMember(
+    String memberId,
+    String bookKode,
+  ) async {
+    try {
+      final res = await http.post(
+        Uri.parse('$baseUrl/members/$memberId/return/$bookKode'),
+      );
+      if (res.statusCode == 200) {
+        await fetchMembers();
+        await fetchDashboardStats();
+        return null;
+      } else {
+        final err = jsonDecode(res.body) as JsonMap;
+        return err['detail']?.toString() ?? 'Gagal mengembalikan buku';
+      }
+    } catch (e) {
+      return 'Koneksi server gagal: $e';
     }
-
-    borrowed.removeAt(bookIndex);
-    _membersList[memberIndex]['borrowed_books'] = borrowed;
-    _membersController.add(List.from(_membersList));
-    _updateStats();
-    return null;
   }
 
   static int getoverdueCount() {
-    int overdue = 0;
-    for (var member in _membersList) {
-      final list = (member['borrowed_books'] ?? member['borrowed books']) as List? ?? [];
-      for (var b in list) {
-        if (b is Map) {
-          // Mengambil tanggal pinjam
-          final atStr = (b['borrowed_at'] ?? b['borrowed at'] ?? b['tanggal_pinjam'])?.toString();
-          // Memanggil fungsi yang sudah terbukti mendeteksi status terlambat
-          final status = checkDueStatus(atStr);
-          if (status['isOverdue'] == true) {
-            overdue++;
-          }
-        }
+    return int.tryParse(_currentStats['buku_lewat']?.toString() ?? '0') ?? 0;
+  }
+
+  static JsonMap checkDueStatus(String? dueAtOrBorrowedAtStr) {
+    if (dueAtOrBorrowedAtStr == null) return {'isOverdue': false, 'text': '-'};
+    final targetDate = DateTime.tryParse(dueAtOrBorrowedAtStr);
+    if (targetDate == null) return {'isOverdue': false, 'text': '-'};
+
+    final now = DateTime.now();
+    if (now.isAfter(targetDate)) {
+      final diff = now.difference(targetDate);
+      if (diff.inDays > 0) {
+        return {'isOverdue': true, 'text': 'Terlambat (${diff.inDays} hari)'};
+      } else if (diff.inHours > 0) {
+        return {'isOverdue': true, 'text': 'Terlambat (${diff.inHours} jam)'};
       }
-    }
-    return overdue;
-  }
-
-  static Map<String, dynamic> checkDueStatus(String? borrowedAtStr) {
-    if (borrowedAtStr == null) return {'isOverdue': false, 'text': '-'};
-    final borrowedAt = DateTime.tryParse(borrowedAtStr);
-    if (borrowedAt == null) return {'isOverdue': false, 'text': '-'};
-
-    final diffSeconds = DateTime.now().difference(borrowedAt).inSeconds;
-    const limitSeconds = 120; 
-
-    if (diffSeconds >= limitSeconds) {
-      final lateMin = (diffSeconds - limitSeconds) ~/ 60;
-      return {
-        'isOverdue': true,
-        'text': lateMin > 0 ? 'Terlambat ($lateMin mnt)' : 'Terlambat (>2 mnt)',
-      };
+      return {'isOverdue': true, 'text': 'Terlambat (${diff.inMinutes} mnt)'};
     } else {
-      final sisa = limitSeconds - diffSeconds;
-      return {
-        'isOverdue': false,
-        'text': 'Sisa ${sisa}s',
-      };
+      final sisa = targetDate.difference(now);
+      if (sisa.inDays > 0) {
+        return {'isOverdue': false, 'text': 'Sisa ${sisa.inDays} hari'};
+      }
+      return {'isOverdue': false, 'text': 'Jatuh tempo hari ini'};
     }
   }
 
-  static List<Map<String, dynamic>> getBorrowersOfBook(String bookKode) {
-    final List<Map<String, dynamic>> list = [];
+  static List<JsonMap> getBorrowersOfBook(String bookKode) {
+    final List<JsonMap> list = [];
     for (var m in _membersList) {
-      final bList = m['borrowed_books'] as List? ?? [];
+      final bList = m['borrowed_books'] as List<dynamic>? ?? [];
       for (var b in bList) {
-        if (b['kode'] == bookKode) {
-          final due = checkDueStatus(b['borrowed_at']);
+        if (b is Map && b['kode'] == bookKode) {
           list.add({
             'nama': m['nama'],
             'npm': m['npm'],
             'prodi': m['prodi'],
             'foto': m['foto'],
-            'status_tenggat': due['text'],
-            'isOverdue': due['isOverdue'],
+            'status_tenggat': b['status_tenggat'] ?? '-',
+            'isOverdue': b['isOverdue'] ?? false,
           });
         }
       }
@@ -375,7 +474,7 @@ class AppNotification {
     _activeController = null;
     final messenger = ScaffoldMessenger.of(context);
     messenger.hideCurrentSnackBar();
-    
+
     isVisible.value = true;
 
     final controller = messenger.showSnackBar(

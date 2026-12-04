@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:visura/core/widgets/visura_animations.dart';
 import '../../core/database/firebase_service.dart';
->>>>>>> d3f4852d8ffabeedfdc54ea20b7192033fdd9a6d
 import 'face_enrollment_screen.dart';
 
 class AddMemberScreen extends StatefulWidget {
@@ -48,6 +47,7 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
   List<double>? _faceEmbedding;
   dynamic _faceEmbeddingsMulti;
   int _shakeCount = 0;
+  bool _isSaving = false;
 
   @override
   void dispose() {
@@ -124,54 +124,65 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
         }
       });
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Wajah berhasil dipindai dan data biometrik tersimpan!'),
-          backgroundColor: Color(0xFF145E53),
-        ),
+      AppNotification.show(
+        context,
+        'Wajah berhasil dipindai dan data biometrik tersimpan!',
       );
     }
   }
 
   Future<void> _saveMember() async {
+    if (_isSaving) return;
+
     if (_namaController.text.trim().isEmpty ||
         _npmController.text.trim().isEmpty) {
       setState(() => _shakeCount++);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Nama dan NPM wajib diisi!'),
-          backgroundColor: Colors.redAccent,
-        ),
+      AppNotification.show(
+        context,
+        'Nama dan NPM wajib diisi!',
+        backgroundColor: Colors.redAccent,
       );
       return;
     }
 
-    // Data yang akan dikirim ke Backend FastAPI (POST /members)
-    final newMemberData = {
+    setState(() => _isSaving = true);
+
+    final newMemberData = <String, dynamic>{
       'nama': _namaController.text.trim(),
       'npm': _npmController.text.trim(),
       'prodi': _selectedProdi,
       'tanggal_lahir':
           _tglController.text.trim().isEmpty ? '-' : _tglController.text.trim(),
       'lunas': true,
+      'nominal_bayar': 0,
       'biometrik_terdaftar':
           _faceEmbedding != null || _faceEmbeddingsMulti != null,
       'foto': _facePhotoPath ?? '',
-      'face_embedding': _faceEmbedding,
-      'embedding': _faceEmbedding,
-      'embeddings': _faceEmbeddingsMulti,
+      if (_faceEmbedding != null) 'face_embedding': _faceEmbedding,
+      if (_faceEmbedding != null) 'embedding': _faceEmbedding,
+      if (_faceEmbeddingsMulti != null) 'embeddings': _faceEmbeddingsMulti,
       'kekurangan_iuran': '0',
       'borrowed_books': [],
     };
 
-    // KIRIM KE BACKEND FASTAPI
-    bool sukses = await ApiService.addMember(newMemberData);
+    try {
+      await DatabaseService.addMember(newMemberData);
 
-    if (!mounted) return;
-    Navigator.pop(
-      context,
-      'Anggota "${_namaController.text.trim()}" berhasil ditambahkan!',
-    );
+      if (!mounted) return;
+      Navigator.pop(
+        context,
+        'Anggota "${_namaController.text.trim()}" berhasil ditambahkan!',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      AppNotification.show(
+        context,
+        e.toString().replaceAll('Exception: ', ''),
+        backgroundColor: Colors.redAccent,
+      );
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
   }
 
   @override
@@ -523,15 +534,24 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
                                       borderRadius: BorderRadius.circular(24),
                                     ),
                                   ),
-                                  onPressed: _saveMember,
-                                  child: const Text(
-                                    'Daftarkan Anggota',
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
+                                  onPressed: _isSaving ? null : _saveMember,
+                                  child: _isSaving
+                                      ? const SizedBox(
+                                          width: 22,
+                                          height: 22,
+                                          child: CircularProgressIndicator(
+                                            color: Colors.white,
+                                            strokeWidth: 2.5,
+                                          ),
+                                        )
+                                      : const Text(
+                                          'Daftarkan Anggota',
+                                          style: TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
                                 ),
                               ),
                             ),
