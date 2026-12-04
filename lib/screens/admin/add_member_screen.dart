@@ -581,6 +581,7 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
         textAlignVertical: TextAlignVertical.center,
         style: const TextStyle(fontSize: 14, color: Colors.black87, height: 1.2),
         decoration: InputDecoration(
+          isDense: true,
           hintText: hint,
           hintStyle: const TextStyle(color: Color(0xFF9E9E9E), fontSize: 13.5),
           border: InputBorder.none,
