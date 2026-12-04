@@ -661,18 +661,18 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                       color: Colors.white,
                       borderRadius: BorderRadius.circular(16),
                       border: Border.all(
-                          color: const Color(0xFFD6DBE2), width: 1.2),
+                          color: const Color(0xFF145E53), width: 1.2),
                     ),
                     child: Row(
                       children: [
                         Container(
                           padding: const EdgeInsets.all(10),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFF7F8FA),
+                            color: const Color(0xFFEAF5F2),
                             borderRadius: BorderRadius.circular(12),
                           ),
                           child: const Icon(Icons.payments_rounded,
-                              color: Color(0xFF0F364E), size: 24),
+                              color: Color(0xFF145E53), size: 24),
                         ),
                         const SizedBox(width: 14),
                         const Expanded(
