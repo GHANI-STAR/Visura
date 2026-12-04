@@ -1,56 +1,58 @@
 import 'dart:math';
 import 'dart:typed_data';
-import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart';
+import 'face_embedder_web.dart'
+    if (dart.library.io) 'face_embedder_mobile.dart';
+
+typedef JsonMap = Map<String, dynamic>;
+typedef EmbeddingVector = List<double>;
 
 class FaceRecognitionService {
-  // Ambang batas kemiripan sudut vektor (0.0 sampai 1.0)
-  // Nilai 0.80 artinya tingkat kesamaan fitur visual minimal 80%
-  static const double similarityThreshold = 0.80;
+  // Diperketat ke 0.68 agar orang asing tidak mudah lolos saat memakai detektor ML Kit
+  static const double similarityThreshold = 0.68;
 
-  // 1. Ekstraksi Fitur Visual Asli (Standardisasi Gambar ke Vektor Normalisasi L2)
-  static Future<List<double>> extractEmbedding(Uint8List imageBytes) async {
+  static Future<EmbeddingVector> extractEmbedding(Uint8List imageBytes) async {
     try {
-      // Downsample resolusi foto ke 16x16 piksel untuk mengambil pola kontur wajah
-      final codec = await ui.instantiateImageCodec(
-        imageBytes,
-        targetWidth: 16,
-        targetHeight: 16,
-      );
-      final frame = await codec.getNextFrame();
-      final image = frame.image;
-
-      final byteData = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
-      if (byteData == null) return [];
-
-      final pixels = byteData.buffer.asUint8List();
-      List<double> rawVector = [];
-
-      // Konversi RGBA ke Grayscale Luminance (16x16 = 256 dimensi)
-      for (int i = 0; i < pixels.length; i += 4) {
-        final r = pixels[i];
-        final g = pixels[i + 1];
-        final b = pixels[i + 2];
-        final gray = (0.299 * r + 0.587 * g + 0.114 * b);
-        rawVector.add(gray);
-      }
-
-      // Normalisasi L2 agar perbandingan adil dan kebal variasi pencahayaan
-      double sumSquares = 0.0;
-      for (var val in rawVector) {
-        sumSquares += val * val;
-      }
-      final norm = sqrt(sumSquares);
-      if (norm == 0) return rawVector;
-
-      return rawVector.map((v) => v / norm).toList();
+      return await extractPlatformEmbedding(imageBytes);
     } catch (e) {
+      debugPrint('Error extractEmbedding: $e');
       return [];
     }
   }
 
-  // 2. Algoritma Cosine Similarity (Dot Product pada vektor ternormalisasi)
-  static double calculateCosineSimilarity(List<double> vectorA, List<double> vectorB) {
-    if (vectorA.length != vectorB.length || vectorA.isEmpty) return 0.0;
+  static EmbeddingVector l2Normalize(EmbeddingVector v) {
+    if (v.isEmpty) return [];
+    final norm = sqrt(v.fold<double>(0.0, (s, x) => s + x * x));
+    return v.map((x) => x / (norm + 1e-10)).toList();
+  }
+
+  static EmbeddingVector makeTemplate(List<EmbeddingVector> embeddings) {
+    if (embeddings.isEmpty) return [];
+    final dim = embeddings.first.length;
+    final avg = List<double>.filled(dim, 0.0);
+
+    int validCount = 0;
+    for (final emb in embeddings) {
+      if (emb.length == dim) {
+        validCount++;
+        for (int i = 0; i < dim; i++) {
+          avg[i] += emb[i];
+        }
+      }
+    }
+    if (validCount == 0) return [];
+    for (int i = 0; i < dim; i++) {
+      avg[i] /= validCount;
+    }
+    return l2Normalize(avg);
+  }
+
+  static double calculateCosineSimilarity(
+    EmbeddingVector vectorA,
+    EmbeddingVector vectorB,
+  ) {
+    if (vectorA.length != vectorB.length || vectorA.isEmpty) return -1.0;
+
     double dotProduct = 0.0;
     for (int i = 0; i < vectorA.length; i++) {
       dotProduct += vectorA[i] * vectorB[i];
@@ -58,31 +60,58 @@ class FaceRecognitionService {
     return dotProduct;
   }
 
-  // 3. Pencocokan Pemilik Wajah ke Database
-  static Map<String, dynamic>? matchFace(
-    List<double> currentEmbedding,
-    List<Map<String, dynamic>> registeredMembers,
-  ) {
-    if (currentEmbedding.isEmpty) return null;
+  static JsonMap? matchFace(
+    EmbeddingVector currentEmbedding,
+    List<JsonMap> registeredMembers, {
+    double threshold = similarityThreshold,
+  }) {
+    if (currentEmbedding.isEmpty || registeredMembers.isEmpty) return null;
 
-    Map<String, dynamic>? bestMatch;
-    double highestSimilarity = -1.0;
+    JsonMap? bestMatch;
+    double highestScore = -1.0;
 
-    for (var member in registeredMembers) {
-      if (member['face_embedding'] == null) continue;
+    for (final member in registeredMembers) {
+      double memberScore = -1.0;
 
-      final raw = member['face_embedding'] as List;
-      final savedEmbedding = raw.map((e) => (e as num).toDouble()).toList();
+      final dynamic rawPrimary = member['face_embedding'] ?? member['embedding'];
+      if (rawPrimary is List && rawPrimary.length == currentEmbedding.length) {
+        final vector = rawPrimary.map((e) => (e as num).toDouble()).toList();
+        memberScore = calculateCosineSimilarity(currentEmbedding, vector);
+      }
 
-      final similarity = calculateCosineSimilarity(currentEmbedding, savedEmbedding);
+      if (memberScore < 0) {
+        final dynamic rawMulti = member['embeddings'];
+        if (rawMulti is List && rawMulti.isNotEmpty) {
+          final multiVectors = <EmbeddingVector>[];
+          for (final item in rawMulti) {
+            if (item is List && item.length == currentEmbedding.length) {
+              multiVectors.add(item.map((e) => (e as num).toDouble()).toList());
+            }
+          }
+          if (multiVectors.isNotEmpty) {
+            final template = makeTemplate(multiVectors);
+            memberScore = calculateCosineSimilarity(currentEmbedding, template);
+          }
+        }
+      }
 
-      // Hanya pilih jika melewati ambang batas dan memiliki skor kemiripan tertinggi
-      if (similarity >= similarityThreshold && similarity > highestSimilarity) {
-        highestSimilarity = similarity;
+      debugPrint(
+        '🔍 Kandidat: ${member['nama'] ?? member['npm']} -> Skor: ${memberScore.toStringAsFixed(4)}',
+      );
+
+      if (memberScore > highestScore) {
+        highestScore = memberScore;
         bestMatch = member;
       }
     }
 
-    return bestMatch;
+    debugPrint(
+      '📊 Skor tertinggi: ${highestScore.toStringAsFixed(4)} (Batas: $threshold)',
+    );
+
+    if (highestScore >= threshold) {
+      return bestMatch;
+    }
+    return null;
   }
 }
