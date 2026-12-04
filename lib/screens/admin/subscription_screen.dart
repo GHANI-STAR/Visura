@@ -1,10 +1,9 @@
-import 'dart:io';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:visura/core/widgets/visura_animations.dart';
 import '../../core/database/firebase_service.dart';
+import '../../core/utils/image_helper.dart';
 
 class SubscriptionScreen extends StatefulWidget {
   const SubscriptionScreen({super.key});
@@ -59,7 +58,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
   }
 
   Future<void> _handleRefresh() async {
-    await Future.delayed(const Duration(milliseconds: 500));
+    await DatabaseService.refreshAll();
     if (mounted) {
       setState(() => _refreshSeed++);
     }
@@ -137,16 +136,15 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                               _customQrisImagePath!.isNotEmpty
                           ? ClipRRect(
                               borderRadius: BorderRadius.circular(12),
-                              child: kIsWeb ||
-                                      _customQrisImagePath!.startsWith('http')
-                                  ? Image.network(
-                                      _customQrisImagePath!,
-                                      fit: BoxFit.contain,
-                                    )
-                                  : Image.file(
-                                      File(_customQrisImagePath!),
-                                      fit: BoxFit.contain,
-                                    ),
+                              child: ImageHelper.buildImage(
+                                _customQrisImagePath,
+                                fit: BoxFit.contain,
+                                fallback: const Icon(
+                                  Icons.qr_code_2_rounded,
+                                  size: 130,
+                                  color: Color(0xFF0F364E),
+                                ),
+                              ),
                             )
                           : const Column(
                               mainAxisAlignment: MainAxisAlignment.center,
@@ -457,12 +455,22 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
             ),
             onPressed: () async {
               Navigator.pop(ctx);
-              await DatabaseService.resetSemesterSubscriptions();
-              if (mounted) {
-                AppNotification.show(
-                  context,
-                  'Tagihan semester berhasil di-reset untuk seluruh anggota!',
-                );
+              try {
+                await DatabaseService.resetSemesterSubscriptions();
+                if (mounted) {
+                  AppNotification.show(
+                    context,
+                    'Tagihan semester berhasil di-reset untuk seluruh anggota!',
+                  );
+                }
+              } catch (e) {
+                if (mounted) {
+                  AppNotification.show(
+                    context,
+                    e.toString().replaceAll('Exception: ', ''),
+                    backgroundColor: const Color(0xFFC02227),
+                  );
+                }
               }
             },
             child: const Text('Ya, Reset Semua',
@@ -522,19 +530,19 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                   ),
                   child: Row(
                     children: [
-                      CircleAvatar(
-                        radius: 24,
-                        backgroundColor: const Color(0xFFDCE8F5),
-                        backgroundImage: foto.isNotEmpty
-                            ? (foto.startsWith('http')
-                                ? NetworkImage(foto)
-                                : (kIsWeb
-                                    ? NetworkImage(foto)
-                                    : FileImage(File(foto)) as ImageProvider))
-                            : null,
-                        child: foto.isEmpty
-                            ? const Icon(Icons.person, color: Color(0xFF1B4965))
-                            : null,
+                      Builder(
+                        builder: (context) {
+                          final imgProvider = ImageHelper.imageProvider(foto);
+                          return CircleAvatar(
+                            radius: 24,
+                            backgroundColor: const Color(0xFFDCE8F5),
+                            backgroundImage: imgProvider,
+                            child: imgProvider == null
+                                ? const Icon(Icons.person,
+                                    color: Color(0xFF1B4965))
+                                : null,
+                          );
+                        },
                       ),
                       const SizedBox(width: 12),
                       Expanded(
@@ -776,16 +784,15 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                           child: SizedBox(
                             width: 180,
                             height: 180,
-                            child: kIsWeb ||
-                                    _customQrisImagePath!.startsWith('http')
-                                ? Image.network(
-                                    _customQrisImagePath!,
-                                    fit: BoxFit.contain,
-                                  )
-                                : Image.file(
-                                    File(_customQrisImagePath!),
-                                    fit: BoxFit.contain,
-                                  ),
+                            child: ImageHelper.buildImage(
+                              _customQrisImagePath,
+                              fit: BoxFit.contain,
+                              fallback: const Icon(
+                                Icons.qr_code_2_rounded,
+                                size: 160,
+                                color: Color(0xFF0F364E),
+                              ),
+                            ),
                           ),
                         )
                       else
@@ -836,13 +843,22 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
 
   Future<void> _processPayment(
       Map<String, dynamic> member, String method) async {
-    await DatabaseService.paySubscription(member['id'], method);
-    if (!mounted) return;
+    try {
+      await DatabaseService.paySubscription(member['id'], method);
+      if (!mounted) return;
 
-    AppNotification.show(
-      context,
-      'Iuran ${member['nama']} berhasil dilunasi via $method!',
-    );
+      AppNotification.show(
+        context,
+        'Iuran ${member['nama']} berhasil dilunasi via $method!',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      AppNotification.show(
+        context,
+        e.toString().replaceAll('Exception: ', ''),
+        backgroundColor: const Color(0xFFC02227),
+      );
+    }
   }
 
   @override
@@ -1196,6 +1212,8 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                                         final member = filtered[index];
                                         final foto =
                                             member['foto']?.toString() ?? '';
+                                        final imgProvider =
+                                            ImageHelper.imageProvider(foto);
 
                                         return Container(
                                           margin:
@@ -1218,16 +1236,8 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                                                 radius: 24,
                                                 backgroundColor:
                                                     const Color(0xFFDCE8F5),
-                                                backgroundImage: foto.isNotEmpty
-                                                    ? (foto.startsWith('http')
-                                                        ? NetworkImage(foto)
-                                                        : (kIsWeb
-                                                            ? NetworkImage(foto)
-                                                            : FileImage(File(
-                                                                    foto))
-                                                                as ImageProvider))
-                                                    : null,
-                                                child: foto.isEmpty
+                                                backgroundImage: imgProvider,
+                                                child: imgProvider == null
                                                     ? const Icon(Icons.person,
                                                         color:
                                                             Color(0xFF1B4965))

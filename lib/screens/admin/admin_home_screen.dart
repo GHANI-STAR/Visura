@@ -1,8 +1,8 @@
-import 'dart:io';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:visura/core/widgets/visura_animations.dart';
 import '../../core/database/firebase_service.dart';
+import '../../core/utils/image_helper.dart';
+import '../../core/widgets/server_settings_dialog.dart';
 import 'member_list_screen.dart';
 import 'edit_member_screen.dart';
 import 'book_list_screen.dart';
@@ -81,7 +81,7 @@ class _DashboardTabState extends State<DashboardTab> {
   }
 
   Future<void> _handleRefresh() async {
-    await Future.delayed(const Duration(milliseconds: 500));
+    await DatabaseService.refreshAll();
     if (mounted) {
       setState(() => _refreshSeed++);
     }
@@ -203,6 +203,7 @@ class _DashboardTabState extends State<DashboardTab> {
                         final waktu = item['waktu']?.toString() ?? '';
                         final JsonMap? memberData =
                             item['memberData'] as JsonMap?;
+                        final imgProvider = ImageHelper.imageProvider(foto);
 
                         return ListTile(
                           shape: RoundedRectangleBorder(
@@ -236,15 +237,8 @@ class _DashboardTabState extends State<DashboardTab> {
                           leading: CircleAvatar(
                             radius: 22,
                             backgroundColor: const Color(0xFFDCE8F5),
-                            backgroundImage: foto.isNotEmpty
-                                ? (foto.startsWith('http')
-                                    ? NetworkImage(foto)
-                                    : (kIsWeb
-                                        ? NetworkImage(foto)
-                                        : FileImage(File(foto))
-                                            as ImageProvider))
-                                : null,
-                            child: foto.isEmpty
+                            backgroundImage: imgProvider,
+                            child: imgProvider == null
                                 ? const Icon(
                                     Icons.person,
                                     color: Color(0xFF1B4965),
@@ -359,21 +353,46 @@ class _DashboardTabState extends State<DashboardTab> {
                               ),
                             ),
                           ),
-                          VisuraSpinIconButton(
-                            icon: Icons.swap_horiz_rounded,
-                            color: Colors.white,
-                            size: 28,
-                            tooltip: 'Ganti Perangkat',
-                            onPressed: () {
-                              Navigator.pushAndRemoveUntil(
-                                context,
-                                VisuraRoute(
-                                  page: const DeviceModeScreen(),
-                                  type: VisuraTransitionType.fadeScale,
-                                ),
-                                (route) => false,
-                              );
-                            },
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              ValueListenableBuilder<bool>(
+                                valueListenable:
+                                    DatabaseService.isServerConnected,
+                                builder: (context, isConnected, _) {
+                                  return IconButton(
+                                    tooltip: 'Pengaturan Server',
+                                    icon: Icon(
+                                      isConnected
+                                          ? Icons.cloud_done_rounded
+                                          : Icons.cloud_off_rounded,
+                                      color: isConnected
+                                          ? const Color(0xFF80CBC4)
+                                          : const Color(0xFFFF8A80),
+                                      size: 24,
+                                    ),
+                                    onPressed: () =>
+                                        showServerSettingsDialog(context),
+                                  );
+                                },
+                              ),
+                              VisuraSpinIconButton(
+                                icon: Icons.swap_horiz_rounded,
+                                color: Colors.white,
+                                size: 28,
+                                tooltip: 'Ganti Perangkat',
+                                onPressed: () {
+                                  Navigator.pushAndRemoveUntil(
+                                    context,
+                                    VisuraRoute(
+                                      page: const DeviceModeScreen(),
+                                      type: VisuraTransitionType.fadeScale,
+                                    ),
+                                    (route) => false,
+                                  );
+                                },
+                              ),
+                            ],
                           ),
                         ],
                       ),
@@ -576,6 +595,8 @@ class _DashboardTabState extends State<DashboardTab> {
                                 itemBuilder: (context, index) {
                                   final log = logs[index];
                                   final foto = log['foto']?.toString() ?? '';
+                                  final imgProvider =
+                                      ImageHelper.imageProvider(foto);
                                   final bool isKeluar = (log['aksi'] ?? '')
                                           .toString()
                                           .toLowerCase() ==
@@ -592,15 +613,8 @@ class _DashboardTabState extends State<DashboardTab> {
                                           radius: 20,
                                           backgroundColor:
                                               const Color(0xFFD6E2EC),
-                                          backgroundImage: foto.isNotEmpty
-                                              ? (foto.startsWith('http')
-                                                  ? NetworkImage(foto)
-                                                  : (kIsWeb
-                                                      ? NetworkImage(foto)
-                                                      : FileImage(File(foto))
-                                                          as ImageProvider))
-                                              : null,
-                                          child: foto.isEmpty
+                                          backgroundImage: imgProvider,
+                                          child: imgProvider == null
                                               ? const Icon(
                                                   Icons.person,
                                                   color: Color(0xFF1B4965),

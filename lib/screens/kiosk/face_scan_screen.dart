@@ -1,11 +1,10 @@
 import 'dart:async';
-import 'dart:io';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:camera/camera.dart';
 import 'package:visura/main.dart';
 import '../../core/database/firebase_service.dart';
 import '../../core/services/face_recognition_service.dart';
+import '../../core/utils/image_helper.dart';
 
 // Alias tipe agar aman dari pemotongan kurung generics saat copy-paste
 typedef JsonMap = Map<String, dynamic>;
@@ -194,30 +193,38 @@ class _FaceScanScreenState extends State<FaceScanScreen>
         }
 
         // Sudah lunas -> catat masuk / keluar bergantian & jeda 8 detik
-        final action = await DatabaseService.recordVisitor(
-          match['nama'],
-          match['npm'],
-          foto: match['foto'],
-        );
+        try {
+          final action = await DatabaseService.recordVisitor(
+            match['nama'],
+            match['npm'],
+            foto: match['foto'],
+          );
 
-        if (!mounted) return;
-        setState(() {
-          _recognizedMember = match;
-          _scanAction = action;
-          _isUnpaidRejected = false;
-          _isFaceRejected = false;
-          _statusBadgeText = 'Tercatat: $action';
-        });
-
-        _startCooldownCountdown(8, () {
           if (!mounted) return;
           setState(() {
-            _recognizedMember = null;
-            _scanAction = null;
-            _statusBadgeText = 'Auto Scanner Aktif';
+            _recognizedMember = match;
+            _scanAction = action;
+            _isUnpaidRejected = false;
+            _isFaceRejected = false;
+            _statusBadgeText = 'Tercatat: $action';
           });
-          _startContinuousFaceScanning();
-        });
+
+          _startCooldownCountdown(8, () {
+            if (!mounted) return;
+            setState(() {
+              _recognizedMember = null;
+              _scanAction = null;
+              _statusBadgeText = 'Auto Scanner Aktif';
+            });
+            _startContinuousFaceScanning();
+          });
+        } catch (e) {
+          debugPrint('Gagal mencatat presensi ke server: $e');
+          if (!mounted) return;
+          setState(() {
+            _statusBadgeText = 'Gagal Koneksi Server';
+          });
+        }
       } else {
         // Wajah tidak dikenali / belum terdaftar -> tolak & jeda 8 detik
         _autoScanTimer?.cancel();
@@ -585,20 +592,19 @@ class _FaceScanScreenState extends State<FaceScanScreen>
         children: [
           Row(
             children: [
-              CircleAvatar(
-                radius: 24,
-                backgroundColor: const Color(0xFFFFEBEE),
-                backgroundImage: foto.isNotEmpty
-                    ? (foto.startsWith('http')
-                        ? NetworkImage(foto)
-                        : (kIsWeb
-                            ? NetworkImage(foto)
-                            : FileImage(File(foto)) as ImageProvider))
-                    : null,
-                child: foto.isEmpty
-                    ? const Icon(Icons.person_off_rounded,
-                        size: 28, color: Color(0xFFC02227))
-                    : null,
+              Builder(
+                builder: (context) {
+                  final imgProvider = ImageHelper.imageProvider(foto);
+                  return CircleAvatar(
+                    radius: 24,
+                    backgroundColor: const Color(0xFFFFEBEE),
+                    backgroundImage: imgProvider,
+                    child: imgProvider == null
+                        ? const Icon(Icons.person_off_rounded,
+                            size: 28, color: Color(0xFFC02227))
+                        : null,
+                  );
+                },
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -833,20 +839,19 @@ class _FaceScanScreenState extends State<FaceScanScreen>
                 flex: 38,
                 child: Row(
                   children: [
-                    CircleAvatar(
-                      radius: 24,
-                      backgroundColor: const Color(0xFFDCE8F5),
-                      backgroundImage: foto.isNotEmpty
-                          ? (foto.startsWith('http')
-                              ? NetworkImage(foto)
-                              : (kIsWeb
-                                  ? NetworkImage(foto)
-                                  : FileImage(File(foto)) as ImageProvider))
-                          : null,
-                      child: foto.isEmpty
-                          ? const Icon(Icons.person,
-                              size: 28, color: Color(0xFF1B4965))
-                          : null,
+                    Builder(
+                      builder: (context) {
+                        final imgProvider = ImageHelper.imageProvider(foto);
+                        return CircleAvatar(
+                          radius: 24,
+                          backgroundColor: const Color(0xFFDCE8F5),
+                          backgroundImage: imgProvider,
+                          child: imgProvider == null
+                              ? const Icon(Icons.person,
+                                  size: 28, color: Color(0xFF1B4965))
+                              : null,
+                        );
+                      },
                     ),
                     const SizedBox(width: 8),
                     Expanded(
@@ -984,45 +989,57 @@ class _FaceScanScreenState extends State<FaceScanScreen>
                         'Tidak ada pinjaman',
                         style: TextStyle(fontSize: 9.5, color: Colors.grey),
                       )
-                    else ...[
-                      Text(
-                        '1. ${borrowedBooks[0]['judul'] ?? 'Buku'}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 9.5,
-                          color: Colors.black87,
-                        ),
+                    else
+                      ...borrowedBooks.take(2).toList().asMap().entries.map(
+                        (entry) {
+                          final idx = entry.key;
+                          final b = entry.value;
+                          final backendStatus =
+                              b['status_tenggat']?.toString() ?? '';
+                          final due = (backendStatus.isNotEmpty &&
+                                  backendStatus != '-')
+                              ? {
+                                  'isOverdue': b['isOverdue'] == true,
+                                  'text': backendStatus,
+                                }
+                              : DatabaseService.checkDueStatus(
+                                  b['due_at']?.toString() ??
+                                      b['borrowed_at']?.toString(),
+                                );
+                          final isOverdue = due['isOverdue'] == true;
+                          return Padding(
+                            padding: EdgeInsets.only(top: idx == 0 ? 0 : 2),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${idx + 1}. ${b['judul'] ?? 'Buku'}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 9.5,
+                                    color: Colors.black87,
+                                  ),
+                                ),
+                                Text(
+                                  due['text'].toString(),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 8.5,
+                                    color: isOverdue
+                                        ? const Color(0xFFE53935)
+                                        : const Color(0xFF757575),
+                                    fontWeight: isOverdue
+                                        ? FontWeight.w600
+                                        : FontWeight.w500,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
                       ),
-                      const Text(
-                        'Terlambat',
-                        style: TextStyle(
-                          fontSize: 8.5,
-                          color: Color(0xFFE53935),
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      if (borrowedBooks.length > 1) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          '2. ${borrowedBooks[1]['judul'] ?? 'Buku'}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 9.5,
-                            color: Colors.black87,
-                          ),
-                        ),
-                        const Text(
-                          'Sisa 2 hari',
-                          style: TextStyle(
-                            fontSize: 8.5,
-                            color: Color(0xFF757575),
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ],
-                    ],
                   ],
                 ),
               ),

@@ -1,8 +1,7 @@
-import 'dart:io';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:visura/core/widgets/visura_animations.dart';
 import '../../core/database/firebase_service.dart';
+import '../../core/utils/image_helper.dart';
 import 'add_member_screen.dart';
 import 'edit_member_screen.dart';
 
@@ -57,7 +56,7 @@ class _MemberListScreenState extends State<MemberListScreen> {
   }
 
   Future<void> _handleRefresh() async {
-    await Future.delayed(const Duration(milliseconds: 500));
+    await DatabaseService.refreshAll();
     if (mounted) {
       setState(() => _refreshSeed++);
     }
@@ -291,9 +290,18 @@ class _MemberListScreenState extends State<MemberListScreen> {
                     children: [
                       InteractiveViewer(
                         maxScale: 4.0,
-                        child: kIsWeb || photo.startsWith('http')
-                            ? Image.network(photo, fit: BoxFit.contain)
-                            : Image.file(File(photo), fit: BoxFit.contain),
+                        child: ImageHelper.buildImage(
+                          photo,
+                          fit: BoxFit.contain,
+                          fallback: const Padding(
+                            padding: EdgeInsets.all(32),
+                            child: Icon(
+                              Icons.person_off_rounded,
+                              color: Colors.white54,
+                              size: 54,
+                            ),
+                          ),
+                        ),
                       ),
                       Padding(
                         padding: const EdgeInsets.symmetric(
@@ -652,7 +660,9 @@ class _MemberListScreenState extends State<MemberListScreen> {
                                         final foto =
                                             member['foto']?.toString() ?? '';
                                         final nama = member['nama'] ?? '';
-                                        final hasPhoto = foto.isNotEmpty;
+                                        final imgProvider =
+                                            ImageHelper.imageProvider(foto);
+                                        final hasPhoto = imgProvider != null;
                                         final heroTag =
                                             'member_photo_${member['id'] ?? member['npm'] ?? index}';
 
@@ -734,13 +744,8 @@ class _MemberListScreenState extends State<MemberListScreen> {
                                                                   backgroundColor:
                                                                       const Color(
                                                                           0xFFDCE8F5),
-                                                                  backgroundImage: hasPhoto
-                                                                      ? (foto.startsWith('http')
-                                                                          ? NetworkImage(foto)
-                                                                          : (kIsWeb
-                                                                              ? NetworkImage(foto)
-                                                                              : FileImage(File(foto)) as ImageProvider))
-                                                                      : null,
+                                                                  backgroundImage:
+                                                                      imgProvider,
                                                                   child: !hasPhoto
                                                                       ? const Icon(
                                                                           Icons

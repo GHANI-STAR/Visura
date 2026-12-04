@@ -2,6 +2,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:camera/camera.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:visura/core/database/firebase_service.dart';
+import 'package:visura/core/services/api_servicec.dart';
+import 'package:visura/core/widgets/server_settings_dialog.dart';
 import 'package:visura/core/widgets/visura_animations.dart';
 import 'package:visura/screens/admin/admin_login_screen.dart';
 import 'screens/kiosk/face_scan_screen.dart';
@@ -10,6 +13,8 @@ List<CameraDescription> cameras = [];
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await ApiService.init();
+  DatabaseService.refreshAll();
   try {
     cameras = await availableCameras();
   } catch (e) {
@@ -224,7 +229,77 @@ class DeviceModeScreen extends StatelessWidget {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const Spacer(flex: 3),
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: ValueListenableBuilder<String>(
+                    valueListenable: ApiService.baseUrlNotifier,
+                    builder: (context, currentUrl, _) {
+                      return ValueListenableBuilder<bool>(
+                        valueListenable: DatabaseService.isServerConnected,
+                        builder: (context, isConnected, __) {
+                          final isCloudOk =
+                              !ApiService.isLocalhost && isConnected;
+                          final Color dotColor = isCloudOk
+                              ? const Color(0xFF00E676)
+                              : (isConnected
+                                  ? const Color(0xFFFFCA28)
+                                  : const Color(0xFFFF5252));
+
+                          return VisuraPressScale(
+                            pressedScale: 0.94,
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(20),
+                              onTap: () => showServerSettingsDialog(context),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 7,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(
+                                    color: Colors.white.withValues(alpha: 0.25),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Container(
+                                      width: 8,
+                                      height: 8,
+                                      decoration: BoxDecoration(
+                                        color: dotColor,
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 7),
+                                    const Icon(
+                                      Icons.cloud_outlined,
+                                      color: Colors.white,
+                                      size: 16,
+                                    ),
+                                    const SizedBox(width: 5),
+                                    const Text(
+                                      'Server',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      );
+                    },
+                  ),
+                ),
+                const Spacer(flex: 2),
                 Hero(
                   tag: 'visura_logo',
                   child: Image.asset(
