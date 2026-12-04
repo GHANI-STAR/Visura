@@ -3,13 +3,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:visura/core/database/firebase_service.dart';
 import 'package:visura/core/services/api_servicec.dart';
 import 'package:visura/core/utils/image_helper.dart';
+import 'package:visura/core/widgets/server_settings_dialog.dart';
 
 void main() {
   group('ApiService URL helpers', () {
+    test('defaultBaseUrl points to Railway production deployment', () {
+      expect(
+        ApiService.defaultBaseUrl,
+        'https://visura-production.up.railway.app',
+      );
+    });
+
     test('normalizeUrl trims whitespace, trailing slashes, and defaults to https', () {
       expect(
-        ApiService.normalizeUrl('  visura-api.onrender.com///  '),
-        'https://visura-api.onrender.com',
+        ApiService.normalizeUrl('  visura-production.up.railway.app///  '),
+        'https://visura-production.up.railway.app',
       );
       expect(
         ApiService.normalizeUrl('http://192.168.1.10:8000/'),
@@ -19,8 +27,11 @@ void main() {
     });
 
     test('isValidUrl validates http/https URLs accurately', () {
-      expect(ApiService.isValidUrl('https://visura-api.onrender.com'), isTrue);
-      expect(ApiService.isValidUrl('visura-api.up.railway.app'), isTrue);
+      expect(
+        ApiService.isValidUrl('https://visura-production.up.railway.app'),
+        isTrue,
+      );
+      expect(ApiService.isValidUrl('visura-production.up.railway.app'), isTrue);
       expect(ApiService.isValidUrl('http://127.0.0.1:8000'), isTrue);
       expect(ApiService.isValidUrl(''), isFalse);
       expect(ApiService.isValidUrl('https://'), isFalse);
@@ -71,5 +82,55 @@ void main() {
       expect(emptyResult['isOverdue'], isFalse);
       expect(emptyResult['text'], '-');
     });
+  });
+
+  group('Server settings dialog regression', () {
+    testWidgets(
+      'saving URL closes dialog cleanly without _dependents.isEmpty crash',
+      (WidgetTester tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => Center(
+                  child: ElevatedButton(
+                    onPressed: () => showServerSettingsDialog(context),
+                    child: const Text('Buka Server'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Buka Server'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Konfigurasi Server'), findsOneWidget);
+
+        await tester.enterText(
+          find.byType(TextField),
+          'visura-production.up.railway.app',
+        );
+        await tester.tap(find.text('Simpan'));
+        await tester.pump();
+        await tester.runAsync(() async {
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+        });
+        await tester.pumpAndSettle();
+
+        expect(find.text('Konfigurasi Server'), findsNothing);
+        expect(
+          ApiService.baseUrl,
+          'https://visura-production.up.railway.app',
+        );
+        expect(
+          find.text('Server diatur ke https://visura-production.up.railway.app'),
+          findsOneWidget,
+        );
+
+        await tester.runAsync(() => ApiService.resetBaseUrl());
+      },
+    );
   });
 }

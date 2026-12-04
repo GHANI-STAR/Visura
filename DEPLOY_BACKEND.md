@@ -29,12 +29,12 @@ Agar **semua perangkat Android** (HP Admin dan Tablet Kios Presensi) terhubung k
 
 ## Opsi B — Deploy ke Railway
 
-1. Buka [https://railway.app](https://railway.app) -> **New Project** -> **Deploy from GitHub repo**.
-2. Railway otomatis mendeteksi `Dockerfile` / `Procfile`.
-3. Di tab **Variables**, tambahkan:
-   - `FIREBASE_SERVICE_ACCOUNT_JSON` = *(seluruh isi file `data/serviceAccountKey.json`)*
-   - `APP_TIMEZONE_OFFSET_HOURS` = `7`
-4. Di tab **Settings** -> **Networking**, klik **Generate Domain** untuk mendapatkan URL `https://...up.railway.app`.
+   1. Buka [https://railway.app](https://railway.app) -> **New Project** -> **Deploy from GitHub repo**.
+   2. Railway otomatis mendeteksi `Dockerfile` / `Procfile`.
+   3. Di tab **Variables**, tambahkan:
+      - `FIREBASE_SERVICE_ACCOUNT_JSON` = *(seluruh isi file `data/serviceAccountKey.json`)*
+      - `APP_TIMEZONE_OFFSET_HOURS` = `7`
+   4. Di tab **Settings** -> **Networking**, klik **Generate Domain** untuk mendapatkan URL `https://...up.railway.app`.
 
 ---
 

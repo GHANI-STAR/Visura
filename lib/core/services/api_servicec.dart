@@ -7,7 +7,7 @@ import 'package:path_provider/path_provider.dart';
 class ApiService {
   static const String defaultBaseUrl = String.fromEnvironment(
     'VISURA_API_URL',
-    defaultValue: 'http://127.0.0.1:8000',
+    defaultValue: 'https://visura-production.up.railway.app',
   );
 
   static const String _configFileName = 'visura_server_url.txt';
@@ -55,8 +55,15 @@ class ApiService {
       if (file != null && await file.exists()) {
         final saved = (await file.readAsString()).trim();
         if (isValidUrl(saved)) {
-          _baseUrl = normalizeUrl(saved);
-          baseUrlNotifier.value = _baseUrl;
+          final savedNorm = normalizeUrl(saved);
+          final savedIsLocal = savedNorm.contains('127.0.0.1') ||
+              savedNorm.contains('localhost');
+          final defaultIsLocal = defaultBaseUrl.contains('127.0.0.1') ||
+              defaultBaseUrl.contains('localhost');
+          if (!(savedIsLocal && !defaultIsLocal)) {
+            _baseUrl = savedNorm;
+            baseUrlNotifier.value = _baseUrl;
+          }
         }
       }
     } catch (e) {

@@ -70,9 +70,7 @@ class DashboardTab extends StatefulWidget {
 
 class _DashboardTabState extends State<DashboardTab> {
   final ScrollController _scrollController = ScrollController();
-  final GlobalKey _logSectionKey = GlobalKey();
   int _logHighlightTrigger = 0;
-  int _refreshSeed = 0;
 
   @override
   void dispose() {
@@ -82,9 +80,6 @@ class _DashboardTabState extends State<DashboardTab> {
 
   Future<void> _handleRefresh() async {
     await DatabaseService.refreshAll();
-    if (mounted) {
-      setState(() => _refreshSeed++);
-    }
   }
 
   void _showInsideVisitorsPopup(List<JsonMap> visitorsInside) {
@@ -307,7 +302,6 @@ class _DashboardTabState extends State<DashboardTab> {
         color: const Color(0xFF145E53),
         onRefresh: _handleRefresh,
         child: SingleChildScrollView(
-          key: ValueKey('dashboard_scroll_$_refreshSeed'),
           controller: _scrollController,
           physics: const AlwaysScrollableScrollPhysics(),
           child: Stack(
@@ -372,7 +366,7 @@ class _DashboardTabState extends State<DashboardTab> {
                                       size: 24,
                                     ),
                                     onPressed: () =>
-                                        showServerSettingsDialog(context),
+                                        showServerSettingsDialog(this.context),
                                   );
                                 },
                               ),
@@ -547,10 +541,9 @@ class _DashboardTabState extends State<DashboardTab> {
                       ),
                       const SizedBox(height: 26),
 
-                      Text(
+                      const Text(
                         'LOG PENGUNJUNG',
-                        key: _logSectionKey,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w800,
                           color: Colors.black87,
