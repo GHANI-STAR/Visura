@@ -234,7 +234,7 @@ class _ServerSettingsDialogState extends State<_ServerSettingsDialog> {
             ),
             const SizedBox(height: 8),
             const Text(
-              'Masukkan URL backend cloud (Railway / Render). Pastikan perangkat terhubung ke internet.',
+              'Masukkan URL backend cloud. Pastikan perangkat terhubung ke internet.',
               style: TextStyle(
                 fontSize: 11,
                 color: Color(0xFF757575),
