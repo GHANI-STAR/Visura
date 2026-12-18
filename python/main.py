@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 import os
 import random
@@ -30,6 +30,28 @@ app.add_middleware(
 # ==========================================
 DURASI_SEMESTER_HARI = 180
 DEFAULT_DURASI_PINJAM_HARI = 7
+APP_TZ_OFFSET = int(os.getenv("APP_TIMEZONE_OFFSET_HOURS", "7"))
+APP_TZ = timezone(timedelta(hours=APP_TZ_OFFSET))
+
+
+def now_local() -> datetime:
+  return datetime.now(APP_TZ).replace(tzinfo=None)
+
+
+@app.get("/")
+def root_health():
+  return {"status": "ok", "service": "Visura Library API", "version": "1.0.0"}
+
+
+@app.get("/health")
+def health_check():
+  if db is None:
+    raise HTTPException(status_code=503, detail="Firestore belum siap")
+  return {
+      "status": "ok",
+      "database": "firestore",
+      "timestamp": now_local().isoformat(timespec="seconds"),
+  }
 
 # Konfigurasi SMTP Email (Isi dengan email & App Password Gmail jika ingin kirim OTP via email)
 SMTP_EMAIL = os.getenv("SMTP_EMAIL", "")
@@ -61,12 +83,18 @@ class MemberModel(BaseModel):
   nominal_bayar: int = 0
   foto: Optional[str] = ""
   biometrik_terdaftar: bool = False
+  face_embedding: Optional[List[float]] = None
+  embedding: Optional[List[float]] = None
+  embeddings: Optional[List[List[float]]] = None
+  kekurangan_iuran: Optional[str] = "0"
+  tagihan: Optional[str] = "2.000,00"
   borrowed_books: List[BorrowedBook] = []
   tanggal_berakhir_langganan: Optional[str] = None
 
 
 class RenewSubscriptionRequest(BaseModel):
-  nominal_bayar: int
+  nominal_bayar: int = 0
+  metode_pembayaran: Optional[str] = ""
 
 
 class BookModel(BaseModel):
@@ -130,15 +158,76 @@ def kirim_email_otp(email_tujuan: str, kode_otp: str):
     smtp.send_message(msg)
 
 
+def _encode_member_for_firestore(data: dict) -> dict:
+  """Menghindari nested array di Firestore dan menjaga konsistensi field biometrik."""
+  payload = dict(data)
+  if "embeddings" in payload:
+    raw_embs = payload.pop("embeddings")
+    if isinstance(raw_embs, list):
+      encoded_angles = [
+          {"v": [float(x) for x in vec]}
+          for vec in raw_embs
+          if isinstance(vec, list)
+      ]
+      if encoded_angles:
+        payload["embeddings_angles"] = encoded_angles
+
+  if payload.get("face_embedding") is None:
+    payload.pop("face_embedding", None)
+  if payload.get("embedding") is None:
+    payload.pop("embedding", None)
+
+  if "face_embedding" not in payload and isinstance(
+      payload.get("embedding"), list
+  ):
+    payload["face_embedding"] = payload["embedding"]
+  elif "embedding" not in payload and isinstance(
+      payload.get("face_embedding"), list
+  ):
+    payload["embedding"] = payload["face_embedding"]
+
+  return payload
+
+
+def _decode_member_from_firestore(data: dict) -> dict:
+  """Mengembalikan format embeddings multi-sudut dari Firestore ke klien Flutter."""
+  angles = data.pop("embeddings_angles", None)
+  if isinstance(angles, list) and "embeddings" not in data:
+    data["embeddings"] = [
+        item["v"]
+        for item in angles
+        if isinstance(item, dict) and isinstance(item.get("v"), list)
+    ]
+
+  if (
+      "face_embedding" in data
+      and isinstance(data["face_embedding"], list)
+      and "embedding" not in data
+  ):
+    data["embedding"] = data["face_embedding"]
+  elif (
+      "embedding" in data
+      and isinstance(data["embedding"], list)
+      and "face_embedding" not in data
+  ):
+    data["face_embedding"] = data["embedding"]
+
+  return data
+
+
 def cek_dan_update_status_langganan(doc_id: str, data: dict) -> dict:
   """Mengecek apakah masa langganan 1 semester (180 hari) sudah lewat tenggat."""
   tgl_berakhir_str = data.get("tanggal_berakhir_langganan")
   if tgl_berakhir_str:
     try:
       tgl_berakhir = datetime.strptime(tgl_berakhir_str, "%Y-%m-%d").date()
-      if datetime.now().date() > tgl_berakhir and data.get("lunas", True):
+      if now_local().date() > tgl_berakhir and data.get("lunas", True):
         data["lunas"] = False
-        db.collection("members").document(doc_id).update({"lunas": False})
+        data["kekurangan_iuran"] = "2.000,00"
+        db.collection("members").document(doc_id).update({
+            "lunas": False,
+            "kekurangan_iuran": "2.000,00",
+        })
     except ValueError:
       pass
   return data
@@ -173,7 +262,7 @@ def check_due_status(book_data: dict) -> Dict[str, Any]:
     else:
       return {"isOverdue": False, "text": "-", "due_at": None}
 
-    sekarang = datetime.now()
+    sekarang = now_local()
 
     if sekarang > batas_kembali:
       selisih = sekarang - batas_kembali
@@ -330,7 +419,7 @@ def get_members():
     docs = db.collection("members").stream()
     result = []
     for doc in docs:
-      data = doc.to_dict()
+      data = _decode_member_from_firestore(doc.to_dict() or {})
       data["id"] = doc.id
       data = cek_dan_update_status_langganan(doc.id, data)
 
@@ -353,12 +442,13 @@ def get_members():
 @app.post("/members")
 def add_member(member: MemberModel):
   try:
-    hari_ini = datetime.now().date()
+    hari_ini = now_local().date()
     tgl_berakhir = hari_ini + timedelta(days=DURASI_SEMESTER_HARI)
 
     doc_ref = db.collection("members").document()
-    member_data = member.dict()
+    member_data = _encode_member_for_firestore(member.model_dump())
     member_data["lunas"] = True
+    member_data["kekurangan_iuran"] = "0"
     member_data["tanggal_berakhir_langganan"] = tgl_berakhir.strftime(
         "%Y-%m-%d"
     )
@@ -383,14 +473,19 @@ def renew_member_subscription(member_id: str, req: RenewSubscriptionRequest):
     if not doc_ref.get().exists:
       raise HTTPException(status_code=404, detail="Anggota tidak ditemukan")
 
-    hari_ini = datetime.now().date()
+    hari_ini = now_local().date()
     tgl_berakhir_baru = hari_ini + timedelta(days=DURASI_SEMESTER_HARI)
 
-    doc_ref.update({
+    update_payload = {
         "lunas": True,
+        "kekurangan_iuran": "0",
         "nominal_bayar": req.nominal_bayar,
         "tanggal_berakhir_langganan": tgl_berakhir_baru.strftime("%Y-%m-%d"),
-    })
+    }
+    if req.metode_pembayaran:
+      update_payload["metode_pembayaran"] = req.metode_pembayaran
+
+    doc_ref.update(update_payload)
     return {
         "status": "success",
         "message": (
@@ -410,7 +505,10 @@ def reset_all_semester_subscriptions():
     docs = db.collection("members").stream()
     count = 0
     for doc in docs:
-      db.collection("members").document(doc.id).update({"lunas": False})
+      db.collection("members").document(doc.id).update({
+          "lunas": False,
+          "kekurangan_iuran": "2.000,00",
+      })
       count += 1
     return {
         "status": "success",
@@ -426,7 +524,9 @@ def update_member(member_id: str, member_data: dict):
     doc_ref = db.collection("members").document(member_id)
     if not doc_ref.get().exists:
       raise HTTPException(status_code=404, detail="Anggota tidak ditemukan")
-    doc_ref.update(member_data)
+    payload = _encode_member_for_firestore(member_data)
+    if payload:
+      doc_ref.update(payload)
     return {"status": "success", "message": "Anggota berhasil diperbarui"}
   except HTTPException:
     raise
@@ -467,7 +567,7 @@ def borrow_book_to_member(member_id: str, book: BorrowBookRequest):
           status_code=400, detail="Mahasiswa ini sedang meminjam buku ini!"
       )
 
-    sekarang = datetime.now()
+    sekarang = now_local()
     if book.due_at:
       batas_kembali = datetime.fromisoformat(book.due_at.replace("Z", ""))
     else:
@@ -575,7 +675,7 @@ def get_borrowers_of_book(book_kode: str):
 def add_book(book: BookModel):
   try:
     doc_ref = db.collection("books").document()
-    doc_ref.set(book.dict())
+    doc_ref.set(book.model_dump())
     return {
         "status": "success",
         "id": doc_ref.id,
@@ -659,21 +759,30 @@ def scan_face_endpoint(scan: FaceScanRequest):
       if not member_photo:
         member_photo = m_data.get("foto", "")
 
-    last_logs = (
-        db.collection("visitor_logs")
-        .where("npm", "==", clean_npm)
-        .order_by("timestamp", direction=firestore.Query.DESCENDING)
-        .limit(1)
-        .get()
+    # Ambil log terbaru berdasarkan timestamp di Python agar tidak butuh composite index Firestore
+    member_logs = (
+        db.collection("visitor_logs").where("npm", "==", clean_npm).stream()
     )
+    latest_log = None
+    latest_key = (False, 0.0)
+    for doc in member_logs:
+      log_dict = doc.to_dict() or {}
+      ts = log_dict.get("timestamp")
+      key = (
+          ts is not None,
+          ts.timestamp() if hasattr(ts, "timestamp") else 0.0,
+      )
+      if latest_log is None or key > latest_key:
+        latest_log = log_dict
+        latest_key = key
 
     is_inside = False
-    if len(last_logs) > 0:
-      last_aksi = last_logs[0].to_dict().get("aksi", "").strip().lower()
+    if latest_log is not None:
+      last_aksi = str(latest_log.get("aksi", "")).strip().lower()
       is_inside = last_aksi in ["mengunjungi", "masuk"]
 
     aksi = "Keluar" if is_inside else "Mengunjungi"
-    time_str = datetime.now().strftime("%H:%M")
+    time_str = now_local().strftime("%H:%M")
 
     new_log = {
         "aksi": aksi,

@@ -1,10 +1,9 @@
-import 'dart:io';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:visura/core/widgets/visura_animations.dart';
 import '../../core/database/firebase_service.dart';
+import '../../core/utils/image_helper.dart';
 import 'camera_capture_screen.dart';
 
 class AddBookScreen extends StatefulWidget {
@@ -49,6 +48,7 @@ class _AddBookScreenState extends State<AddBookScreen> {
   String _selectedTahun = '-';
   String? _coverPath;
   int _shakeCount = 0;
+  bool _isSaving = false;
   final ImagePicker _picker = ImagePicker();
 
   @override
@@ -109,6 +109,8 @@ class _AddBookScreenState extends State<AddBookScreen> {
   }
 
   Future<void> _saveBook() async {
+    if (_isSaving) return;
+
     if (_judulController.text.trim().isEmpty ||
         _kodeController.text.trim().isEmpty) {
       setState(() => _shakeCount++);
@@ -120,6 +122,8 @@ class _AddBookScreenState extends State<AddBookScreen> {
       );
       return;
     }
+
+    setState(() => _isSaving = true);
 
     final newBook = {
       'judul': _judulController.text.trim(),
@@ -133,12 +137,23 @@ class _AddBookScreenState extends State<AddBookScreen> {
       'cover': _coverPath ?? '',
     };
 
-    await DatabaseService.addBook(newBook);
-    if (!mounted) return;
-    Navigator.pop(
-      context,
-      'Buku "${_judulController.text.trim()}" berhasil disimpan!',
-    );
+    try {
+      await DatabaseService.addBook(newBook);
+      if (!mounted) return;
+      Navigator.pop(
+        context,
+        'Buku "${_judulController.text.trim()}" berhasil disimpan!',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      AppNotification.show(
+        context,
+        e.toString().replaceAll('Exception: ', ''),
+        backgroundColor: Colors.redAccent,
+      );
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
   }
 
   @override
@@ -229,15 +244,15 @@ class _AddBookScreenState extends State<AddBookScreen> {
                                             child: SizedBox(
                                               width: double.infinity,
                                               height: double.infinity,
-                                              child: kIsWeb
-                                                  ? Image.network(
-                                                      _coverPath!,
-                                                      fit: BoxFit.cover,
-                                                    )
-                                                  : Image.file(
-                                                      File(_coverPath!),
-                                                      fit: BoxFit.cover,
-                                                    ),
+                                              child: ImageHelper.buildImage(
+                                                _coverPath,
+                                                fit: BoxFit.cover,
+                                                fallback: const Icon(
+                                                  Icons.menu_book_rounded,
+                                                  size: 52,
+                                                  color: Color(0xFF145E53),
+                                                ),
+                                              ),
                                             ),
                                           )
                                         : const Column(
@@ -355,15 +370,24 @@ class _AddBookScreenState extends State<AddBookScreen> {
                                       borderRadius: BorderRadius.circular(25),
                                     ),
                                   ),
-                                  onPressed: _saveBook,
-                                  child: const Text(
-                                    'Simpan Buku Baru',
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
+                                  onPressed: _isSaving ? null : _saveBook,
+                                  child: _isSaving
+                                      ? const SizedBox(
+                                          width: 22,
+                                          height: 22,
+                                          child: CircularProgressIndicator(
+                                            color: Colors.white,
+                                            strokeWidth: 2.5,
+                                          ),
+                                        )
+                                      : const Text(
+                                          'Simpan Buku Baru',
+                                          style: TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
                                 ),
                               ),
                             ),

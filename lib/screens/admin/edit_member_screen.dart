@@ -1,9 +1,8 @@
-import 'dart:io';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:visura/core/widgets/visura_animations.dart';
 import '../../core/database/firebase_service.dart';
+import '../../core/utils/image_helper.dart';
 import 'face_enrollment_screen.dart';
 
 class EditMemberScreen extends StatefulWidget {
@@ -73,9 +72,18 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                   color: Colors.black87,
                   child: InteractiveViewer(
                     maxScale: 4.0,
-                    child: kIsWeb || photo.startsWith('http')
-                        ? Image.network(photo, fit: BoxFit.contain)
-                        : Image.file(File(photo), fit: BoxFit.contain),
+                    child: ImageHelper.buildImage(
+                      photo,
+                      fit: BoxFit.contain,
+                      fallback: const Padding(
+                        padding: EdgeInsets.all(32),
+                        child: Icon(
+                          Icons.person_off_rounded,
+                          color: Colors.white54,
+                          size: 54,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -112,12 +120,16 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
     String editPhoto = _currentMember['foto']?.toString() ?? '';
     List<double>? editEmbedding = _currentMember['face_embedding'] != null
         ? List<double>.from(_currentMember['face_embedding'])
-        : null;
+        : (_currentMember['embedding'] != null
+            ? List<double>.from(_currentMember['embedding'])
+            : null);
+    dynamic editEmbeddings = _currentMember['embeddings'];
 
     showVisuraDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (context, setModalState) {
+          final editImgProvider = ImageHelper.imageProvider(editPhoto);
           return AlertDialog(
             shape:
                 RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
@@ -136,15 +148,8 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                         CircleAvatar(
                           radius: 40,
                           backgroundColor: const Color(0xFFDCE8F5),
-                          backgroundImage: editPhoto.isNotEmpty
-                              ? (editPhoto.startsWith('http')
-                                  ? NetworkImage(editPhoto)
-                                  : (kIsWeb
-                                      ? NetworkImage(editPhoto)
-                                      : FileImage(File(editPhoto))
-                                          as ImageProvider))
-                              : null,
-                          child: editPhoto.isEmpty
+                          backgroundImage: editImgProvider,
+                          child: editImgProvider == null
                               ? const Icon(
                                   Icons.person,
                                   size: 40,
@@ -173,6 +178,9 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                                   if (res['embedding'] != null) {
                                     editEmbedding =
                                         List<double>.from(res['embedding']);
+                                  }
+                                  if (res['embeddings'] != null) {
+                                    editEmbeddings = res['embeddings'];
                                   }
                                 });
                               }
@@ -292,29 +300,39 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                   backgroundColor: const Color(0xFF145E53),
                 ),
                 onPressed: () async {
-                  final updated = {
+                  final updated = <String, dynamic>{
                     'nama': namaCtrl.text.trim(),
                     'npm': npmCtrl.text.trim(),
                     'prodi': selectedProdi,
                     'tanggal_lahir': tglCtrl.text.trim(),
                     'foto': editPhoto,
-                    'face_embedding': editEmbedding,
-                    'embedding': editEmbedding,
+                    if (editEmbedding != null) 'face_embedding': editEmbedding,
+                    if (editEmbedding != null) 'embedding': editEmbedding,
+                    if (editEmbeddings != null) 'embeddings': editEmbeddings,
                     'biometrik_terdaftar':
                         editEmbedding != null || editPhoto.isNotEmpty,
                   };
 
-                  await DatabaseService.updateMember(
-                    _currentMember['id'],
-                    updated,
-                  );
-                  setState(() => _currentMember.addAll(updated));
-                  if (!mounted) return;
-                  Navigator.pop(ctx);
-                  AppNotification.show(
-                    context,
-                    'Data anggota berhasil diperbarui!',
-                  );
+                  try {
+                    await DatabaseService.updateMember(
+                      _currentMember['id'],
+                      updated,
+                    );
+                    if (!mounted) return;
+                    setState(() => _currentMember.addAll(updated));
+                    if (ctx.mounted) Navigator.pop(ctx);
+                    AppNotification.show(
+                      this.context,
+                      'Data anggota berhasil diperbarui!',
+                    );
+                  } catch (e) {
+                    if (!mounted) return;
+                    AppNotification.show(
+                      this.context,
+                      e.toString().replaceAll('Exception: ', ''),
+                      backgroundColor: const Color(0xFFC02227),
+                    );
+                  }
                 },
                 child: const Text(
                   'Simpan',
@@ -360,21 +378,31 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
     );
 
     if (confirm == true) {
-      await DatabaseService.deleteMember(_currentMember['id']);
-      if (!mounted) return;
-      AppNotification.show(
-        context,
-        'Anggota telah dihapus.',
-        backgroundColor: const Color(0xFFC02227),
-      );
-      Navigator.pop(context);
+      try {
+        await DatabaseService.deleteMember(_currentMember['id']);
+        if (!mounted) return;
+        AppNotification.show(
+          context,
+          'Anggota telah dihapus.',
+          backgroundColor: const Color(0xFFC02227),
+        );
+        Navigator.pop(context);
+      } catch (e) {
+        if (!mounted) return;
+        AppNotification.show(
+          context,
+          e.toString().replaceAll('Exception: ', ''),
+          backgroundColor: const Color(0xFFC02227),
+        );
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final photo = _currentMember['foto']?.toString() ?? '';
-    final hasPhoto = photo.isNotEmpty;
+    final profileImgProvider = ImageHelper.imageProvider(photo);
+    final hasPhoto = profileImgProvider != null;
     final npm = _currentMember['npm']?.toString() ?? '';
     final heroTag = 'member_photo_${_currentMember['id'] ?? npm}';
 
@@ -479,14 +507,7 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                                             radius: 46,
                                             backgroundColor:
                                                 const Color(0xFFDCE8F5),
-                                            backgroundImage: hasPhoto
-                                                ? (photo.startsWith('http')
-                                                    ? NetworkImage(photo)
-                                                    : (kIsWeb
-                                                        ? NetworkImage(photo)
-                                                        : FileImage(File(photo))
-                                                            as ImageProvider))
-                                                : null,
+                                            backgroundImage: profileImgProvider,
                                             child: !hasPhoto
                                                 ? const Icon(
                                                     Icons.person,
@@ -662,10 +683,21 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                                             const Divider(height: 1),
                                         itemBuilder: (ctx, i) {
                                           final b = borrowedBooks[i];
-                                          final due =
-                                              DatabaseService.checkDueStatus(
-                                            b['borrowed_at'],
-                                          );
+                                          final backendStatus =
+                                              b['status_tenggat']?.toString() ??
+                                                  '';
+                                          final due = (backendStatus.isNotEmpty &&
+                                                  backendStatus != '-')
+                                              ? {
+                                                  'isOverdue':
+                                                      b['isOverdue'] == true,
+                                                  'text': backendStatus,
+                                                }
+                                              : DatabaseService.checkDueStatus(
+                                                  b['due_at']?.toString() ??
+                                                      b['borrowed_at']
+                                                          ?.toString(),
+                                                );
 
                                           return ListTile(
                                             leading: const Icon(

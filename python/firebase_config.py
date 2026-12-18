@@ -1,16 +1,51 @@
+import base64
+import json
 import os
+import firebase_admin
 from firebase_admin import credentials, firestore, initialize_app
 
-current_dir = os.path.dirname(os.path.abspath(__file__))
 
-cred_path = os.path.join(current_dir, "..","data", "serviceAccountKey.json")
+def _build_credential():
+  raw_json = os.getenv("FIREBASE_SERVICE_ACCOUNT_JSON", "").strip()
+  if raw_json:
+    info = json.loads(raw_json)
+    if isinstance(info.get("private_key"), str):
+      info["private_key"] = info["private_key"].replace("\\n", "\n")
+    return credentials.Certificate(info)
 
-if not os.path.exists(cred_path):
-  raise FileNotFoundError(
-      f"File serviceAccountKey.json tidak ditemukan di: {cred_path}"
+  raw_b64 = os.getenv("FIREBASE_SERVICE_ACCOUNT_BASE64", "").strip()
+  if raw_b64:
+    decoded = base64.b64decode(raw_b64).decode("utf-8")
+    info = json.loads(decoded)
+    if isinstance(info.get("private_key"), str):
+      info["private_key"] = info["private_key"].replace("\\n", "\n")
+    return credentials.Certificate(info)
+
+  env_path = (
+      os.getenv("FIREBASE_CREDENTIALS_PATH", "").strip()
+      or os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "").strip()
+  )
+  if env_path and os.path.exists(env_path):
+    return credentials.Certificate(env_path)
+
+  current_dir = os.path.dirname(os.path.abspath(__file__))
+  local_path = os.path.join(current_dir, "..", "data", "serviceAccountKey.json")
+  if os.path.exists(local_path):
+    return credentials.Certificate(local_path)
+
+  raise RuntimeError(
+      "Kredensial Firebase Admin tidak ditemukan. "
+      "Atur env var FIREBASE_SERVICE_ACCOUNT_JSON, "
+      "FIREBASE_SERVICE_ACCOUNT_BASE64, FIREBASE_CREDENTIALS_PATH "
+      "(atau GOOGLE_APPLICATION_CREDENTIALS), atau sediakan file lokal "
+      f"{local_path}."
   )
 
-cred = credentials.Certificate(cred_path)
-firebase_app = initialize_app(cred)
+
+if not firebase_admin._apps:
+  cred = _build_credential()
+  firebase_app = initialize_app(cred)
+else:
+  firebase_app = firebase_admin.get_app()
 
 db = firestore.client()

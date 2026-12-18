@@ -3,13 +3,19 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../services/api_servicec.dart';
+import '../utils/image_helper.dart';
 
 typedef JsonMap = Map<String, dynamic>;
 
 class DatabaseService {
   static String get baseUrl => ApiService.baseUrl;
 
-  static bool get isFirebaseReady => true;
+  static const Duration _requestTimeout = Duration(seconds: 20);
+
+  static final ValueNotifier<bool> isServerConnected = ValueNotifier<bool>(false);
+  static final ValueNotifier<String?> lastError = ValueNotifier<String?>(null);
+
+  static bool get isFirebaseReady => isServerConnected.value;
 
   static List<JsonMap> _membersList = [];
   static List<JsonMap> _booksList = [];
@@ -34,6 +40,21 @@ class DatabaseService {
 
   static Timer? _pollingTimer;
 
+  static JsonMap _safeDecodeMap(http.Response res) {
+    try {
+      final decoded = jsonDecode(res.body);
+      if (decoded is Map) {
+        return JsonMap.from(decoded);
+      }
+      return {'detail': 'Format respons server tidak valid (HTTP ${res.statusCode})'};
+    } catch (_) {
+      return {
+        'detail':
+            'Server mengembalikan respons non-JSON (HTTP ${res.statusCode})',
+      };
+    }
+  }
+
   static void _ensurePolling() {
     _pollingTimer ??= Timer.periodic(const Duration(seconds: 5), (_) {
       refreshAll();
@@ -53,13 +74,19 @@ class DatabaseService {
   // 1. AUTENTIKASI ADMIN
   // ==========================================
   static Future<JsonMap> loginAdmin(String username, String password) async {
-    final res = await http.post(
-      Uri.parse('$baseUrl/admin/login'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'username': username, 'password': password}),
-    );
-    final data = jsonDecode(res.body) as JsonMap;
-    if (res.statusCode == 200) return data;
+    final res = await http
+        .post(
+          Uri.parse('$baseUrl/admin/login'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({'username': username, 'password': password}),
+        )
+        .timeout(_requestTimeout);
+    final data = _safeDecodeMap(res);
+    if (res.statusCode == 200) {
+      isServerConnected.value = true;
+      lastError.value = null;
+      return data;
+    }
     throw Exception(data['detail'] ?? 'Login gagal');
   }
 
@@ -69,28 +96,32 @@ class DatabaseService {
     required String nama,
     required String password,
   }) async {
-    final res = await http.post(
-      Uri.parse('$baseUrl/admin/register'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({
-        'username': username,
-        'email': email,
-        'nama': nama,
-        'password': password,
-      }),
-    );
-    final data = jsonDecode(res.body) as JsonMap;
+    final res = await http
+        .post(
+          Uri.parse('$baseUrl/admin/register'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'username': username,
+            'email': email,
+            'nama': nama,
+            'password': password,
+          }),
+        )
+        .timeout(_requestTimeout);
+    final data = _safeDecodeMap(res);
     if (res.statusCode == 200) return data;
     throw Exception(data['detail'] ?? 'Registrasi gagal');
   }
 
   static Future<String> forgotPassword(String email) async {
-    final res = await http.post(
-      Uri.parse('$baseUrl/admin/forgot-password'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'email': email}),
-    );
-    final data = jsonDecode(res.body) as JsonMap;
+    final res = await http
+        .post(
+          Uri.parse('$baseUrl/admin/forgot-password'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({'email': email}),
+        )
+        .timeout(_requestTimeout);
+    final data = _safeDecodeMap(res);
     if (res.statusCode == 200) return data['message'].toString();
     throw Exception(data['detail'] ?? 'Gagal mengirim kode OTP');
   }
@@ -100,16 +131,18 @@ class DatabaseService {
     required String resetCode,
     required String newPassword,
   }) async {
-    final res = await http.post(
-      Uri.parse('$baseUrl/admin/reset-password'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({
-        'email': email,
-        'reset_code': resetCode,
-        'new_password': newPassword,
-      }),
-    );
-    final data = jsonDecode(res.body) as JsonMap;
+    final res = await http
+        .post(
+          Uri.parse('$baseUrl/admin/reset-password'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'email': email,
+            'reset_code': resetCode,
+            'new_password': newPassword,
+          }),
+        )
+        .timeout(_requestTimeout);
+    final data = _safeDecodeMap(res);
     if (res.statusCode == 200) return data['message'].toString();
     throw Exception(data['detail'] ?? 'Reset password gagal');
   }
@@ -119,12 +152,20 @@ class DatabaseService {
   // ==========================================
   static Future<void> fetchDashboardStats() async {
     try {
-      final res = await http.get(Uri.parse('$baseUrl/stats'));
+      final res =
+          await http.get(Uri.parse('$baseUrl/stats')).timeout(_requestTimeout);
       if (res.statusCode == 200) {
         _currentStats = JsonMap.from(jsonDecode(res.body));
         _statsController.add(JsonMap.from(_currentStats));
+        isServerConnected.value = true;
+        lastError.value = null;
+      } else {
+        isServerConnected.value = false;
+        lastError.value = 'HTTP ${res.statusCode}';
       }
     } catch (e) {
+      isServerConnected.value = false;
+      lastError.value = e.toString();
       debugPrint('Error fetchDashboardStats: $e');
     }
   }
@@ -140,13 +181,22 @@ class DatabaseService {
 
   static Future<void> fetchVisitorLogs() async {
     try {
-      final res = await http.get(Uri.parse('$baseUrl/visitor-logs'));
+      final res = await http
+          .get(Uri.parse('$baseUrl/visitor-logs'))
+          .timeout(_requestTimeout);
       if (res.statusCode == 200) {
         final List<dynamic> decoded = jsonDecode(res.body);
         _visitorLogsList = decoded.map((e) => JsonMap.from(e)).toList();
         _visitorLogsController.add(List<JsonMap>.from(_visitorLogsList));
+        isServerConnected.value = true;
+        lastError.value = null;
+      } else {
+        isServerConnected.value = false;
+        lastError.value = 'HTTP ${res.statusCode}';
       }
     } catch (e) {
+      isServerConnected.value = false;
+      lastError.value = e.toString();
       debugPrint('Error fetchVisitorLogs: $e');
     }
   }
@@ -165,17 +215,26 @@ class DatabaseService {
     String npm, {
     String? foto,
   }) async {
-    final res = await http.post(
-      Uri.parse('$baseUrl/scan-face'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({
-        'nama': nama,
-        'npm': npm,
-        'foto': foto ?? '',
-      }),
+    final encodedFoto = await ImageHelper.prepareImageForUpload(
+      foto,
+      maxDimension: 320,
+      quality: 70,
     );
-    final data = jsonDecode(res.body) as JsonMap;
+    final res = await http
+        .post(
+          Uri.parse('$baseUrl/scan-face'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'nama': nama,
+            'npm': npm,
+            'foto': encodedFoto,
+          }),
+        )
+        .timeout(_requestTimeout);
+    final data = _safeDecodeMap(res);
     if (res.statusCode == 200) {
+      isServerConnected.value = true;
+      lastError.value = null;
       await fetchVisitorLogs();
       await fetchDashboardStats();
       return data['aksi']?.toString() ?? 'Mengunjungi';
@@ -196,7 +255,8 @@ class DatabaseService {
   }
 
   static int getActiveVisitorsCount() {
-    return int.tryParse(_currentStats['total_pengunjung']?.toString() ?? '0') ?? 0;
+    return int.tryParse(_currentStats['total_pengunjung']?.toString() ?? '0') ??
+        0;
   }
 
   // ==========================================
@@ -204,13 +264,21 @@ class DatabaseService {
   // ==========================================
   static Future<void> fetchMembers() async {
     try {
-      final res = await http.get(Uri.parse('$baseUrl/members'));
+      final res =
+          await http.get(Uri.parse('$baseUrl/members')).timeout(_requestTimeout);
       if (res.statusCode == 200) {
         final List<dynamic> decoded = jsonDecode(res.body);
         _membersList = decoded.map((e) => JsonMap.from(e)).toList();
         _membersController.add(List<JsonMap>.from(_membersList));
+        isServerConnected.value = true;
+        lastError.value = null;
+      } else {
+        isServerConnected.value = false;
+        lastError.value = 'HTTP ${res.statusCode}';
       }
     } catch (e) {
+      isServerConnected.value = false;
+      lastError.value = e.toString();
       debugPrint('Error fetchMembers: $e');
     }
   }
@@ -225,65 +293,99 @@ class DatabaseService {
   }
 
   static Future<void> addMember(JsonMap data) async {
-    final payload = {
+    final encodedFoto = await ImageHelper.prepareImageForUpload(
+      data['foto']?.toString(),
+      maxDimension: 320,
+      quality: 70,
+    );
+
+    final payload = <String, dynamic>{
       'nama': data['nama'] ?? '',
       'npm': data['npm'] ?? '',
       'prodi': data['prodi'] ?? '',
       'tanggal_lahir': data['tanggal_lahir'] ?? '',
-      'lunas': true,
+      'lunas': data['lunas'] ?? true,
       'nominal_bayar': data['nominal_bayar'] ?? 0,
-      'foto': data['foto'] ?? '',
+      'foto': encodedFoto,
       'biometrik_terdaftar': data['biometrik_terdaftar'] ?? false,
+      if (data['face_embedding'] != null)
+        'face_embedding': data['face_embedding'],
+      if (data['embedding'] != null) 'embedding': data['embedding'],
+      if (data['embeddings'] != null) 'embeddings': data['embeddings'],
+      'kekurangan_iuran': data['kekurangan_iuran'] ?? '0',
     };
 
-    final res = await http.post(
-      Uri.parse('$baseUrl/members'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode(payload),
-    );
+    final res = await http
+        .post(
+          Uri.parse('$baseUrl/members'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode(payload),
+        )
+        .timeout(_requestTimeout);
     if (res.statusCode == 200) {
       await fetchMembers();
       await fetchDashboardStats();
     } else {
-      final err = jsonDecode(res.body) as JsonMap;
+      final err = _safeDecodeMap(res);
       throw Exception(err['detail'] ?? 'Gagal menambah anggota');
     }
   }
 
   static Future<void> updateMember(String id, JsonMap data) async {
-    final res = await http.put(
-      Uri.parse('$baseUrl/members/$id'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode(data),
-    );
+    final payload = JsonMap.from(data);
+    if (payload.containsKey('foto')) {
+      payload['foto'] = await ImageHelper.prepareImageForUpload(
+        payload['foto']?.toString(),
+        maxDimension: 320,
+        quality: 70,
+      );
+    }
+
+    final res = await http
+        .put(
+          Uri.parse('$baseUrl/members/$id'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode(payload),
+        )
+        .timeout(_requestTimeout);
     if (res.statusCode == 200) {
       await fetchMembers();
       await fetchDashboardStats();
     } else {
-      throw Exception('Gagal memperbarui anggota');
+      final err = _safeDecodeMap(res);
+      throw Exception(err['detail'] ?? 'Gagal memperbarui anggota');
     }
   }
 
   static Future<void> deleteMember(String id) async {
-    final res = await http.delete(Uri.parse('$baseUrl/members/$id'));
+    final res = await http
+        .delete(Uri.parse('$baseUrl/members/$id'))
+        .timeout(_requestTimeout);
     if (res.statusCode == 200) {
       await fetchMembers();
       await fetchDashboardStats();
     } else {
-      throw Exception('Gagal menghapus anggota');
+      final err = _safeDecodeMap(res);
+      throw Exception(err['detail'] ?? 'Gagal menghapus anggota');
     }
   }
 
   static Future<void> resetSemesterSubscriptions() async {
-    final res = await http.post(Uri.parse('$baseUrl/members/reset-semester'));
+    final res = await http
+        .post(Uri.parse('$baseUrl/members/reset-semester'))
+        .timeout(_requestTimeout);
     if (res.statusCode == 200) {
       await fetchMembers();
       await fetchDashboardStats();
+    } else {
+      final err = _safeDecodeMap(res);
+      throw Exception(err['detail'] ?? 'Gagal mereset tagihan semester');
     }
   }
 
   static Stream<List<JsonMap>> getUnpaidMembers() {
-    return getMembers().map((list) => list.where((m) => m['lunas'] == false).toList());
+    return getMembers()
+        .map((list) => list.where((m) => m['lunas'] == false).toList());
   }
 
   static Future<void> paySubscription(
@@ -291,16 +393,22 @@ class DatabaseService {
     String method, {
     int nominalBayar = 0,
   }) async {
-    final res = await http.post(
-      Uri.parse('$baseUrl/members/$id/renew'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'nominal_bayar': nominalBayar}),
-    );
+    final res = await http
+        .post(
+          Uri.parse('$baseUrl/members/$id/renew'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'nominal_bayar': nominalBayar,
+            'metode_pembayaran': method,
+          }),
+        )
+        .timeout(_requestTimeout);
     if (res.statusCode == 200) {
       await fetchMembers();
       await fetchDashboardStats();
     } else {
-      throw Exception('Gagal memperpanjang langganan');
+      final err = _safeDecodeMap(res);
+      throw Exception(err['detail'] ?? 'Gagal memperpanjang langganan');
     }
   }
 
@@ -309,13 +417,21 @@ class DatabaseService {
   // ==========================================
   static Future<void> fetchBooks() async {
     try {
-      final res = await http.get(Uri.parse('$baseUrl/books'));
+      final res =
+          await http.get(Uri.parse('$baseUrl/books')).timeout(_requestTimeout);
       if (res.statusCode == 200) {
         final List<dynamic> decoded = jsonDecode(res.body);
         _booksList = decoded.map((e) => JsonMap.from(e)).toList();
         _booksController.add(List<JsonMap>.from(_booksList));
+        isServerConnected.value = true;
+        lastError.value = null;
+      } else {
+        isServerConnected.value = false;
+        lastError.value = 'HTTP ${res.statusCode}';
       }
     } catch (e) {
+      isServerConnected.value = false;
+      lastError.value = e.toString();
       debugPrint('Error fetchBooks: $e');
     }
   }
@@ -330,37 +446,64 @@ class DatabaseService {
   }
 
   static Future<void> addBook(JsonMap data) async {
-    final res = await http.post(
-      Uri.parse('$baseUrl/books'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode(data),
-    );
+    final payload = JsonMap.from(data);
+    if (payload.containsKey('cover')) {
+      payload['cover'] = await ImageHelper.prepareImageForUpload(
+        payload['cover']?.toString(),
+        maxDimension: 420,
+        quality: 72,
+      );
+    }
+
+    final res = await http
+        .post(
+          Uri.parse('$baseUrl/books'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode(payload),
+        )
+        .timeout(_requestTimeout);
     if (res.statusCode == 200) {
       await fetchBooks();
     } else {
-      throw Exception('Gagal menambah buku');
+      final err = _safeDecodeMap(res);
+      throw Exception(err['detail'] ?? 'Gagal menambah buku');
     }
   }
 
   static Future<void> updateBook(String id, JsonMap data) async {
-    final res = await http.put(
-      Uri.parse('$baseUrl/books/$id'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode(data),
-    );
+    final payload = JsonMap.from(data);
+    if (payload.containsKey('cover')) {
+      payload['cover'] = await ImageHelper.prepareImageForUpload(
+        payload['cover']?.toString(),
+        maxDimension: 420,
+        quality: 72,
+      );
+    }
+
+    final res = await http
+        .put(
+          Uri.parse('$baseUrl/books/$id'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode(payload),
+        )
+        .timeout(_requestTimeout);
     if (res.statusCode == 200) {
       await fetchBooks();
     } else {
-      throw Exception('Gagal memperbarui buku');
+      final err = _safeDecodeMap(res);
+      throw Exception(err['detail'] ?? 'Gagal memperbarui buku');
     }
   }
 
   static Future<void> deleteBook(String id) async {
-    final res = await http.delete(Uri.parse('$baseUrl/books/$id'));
+    final res = await http
+        .delete(Uri.parse('$baseUrl/books/$id'))
+        .timeout(_requestTimeout);
     if (res.statusCode == 200) {
       await fetchBooks();
     } else {
-      throw Exception('Gagal menghapus buku');
+      final err = _safeDecodeMap(res);
+      throw Exception(err['detail'] ?? 'Gagal menghapus buku');
     }
   }
 
@@ -370,21 +513,23 @@ class DatabaseService {
     String? dueAt,
   }) async {
     try {
-      final res = await http.post(
-        Uri.parse('$baseUrl/members/$memberId/borrow'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'kode': bookData['kode'],
-          'judul': bookData['judul'],
-          if (dueAt != null) 'due_at': dueAt,
-        }),
-      );
+      final res = await http
+          .post(
+            Uri.parse('$baseUrl/members/$memberId/borrow'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'kode': bookData['kode'],
+              'judul': bookData['judul'],
+              if (dueAt != null) 'due_at': dueAt,
+            }),
+          )
+          .timeout(_requestTimeout);
       if (res.statusCode == 200) {
         await fetchMembers();
         await fetchDashboardStats();
         return null;
       } else {
-        final err = jsonDecode(res.body) as JsonMap;
+        final err = _safeDecodeMap(res);
         return err['detail']?.toString() ?? 'Gagal meminjam buku';
       }
     } catch (e) {
@@ -397,15 +542,17 @@ class DatabaseService {
     String bookKode,
   ) async {
     try {
-      final res = await http.post(
-        Uri.parse('$baseUrl/members/$memberId/return/$bookKode'),
-      );
+      final res = await http
+          .post(
+            Uri.parse('$baseUrl/members/$memberId/return/$bookKode'),
+          )
+          .timeout(_requestTimeout);
       if (res.statusCode == 200) {
         await fetchMembers();
         await fetchDashboardStats();
         return null;
       } else {
-        final err = jsonDecode(res.body) as JsonMap;
+        final err = _safeDecodeMap(res);
         return err['detail']?.toString() ?? 'Gagal mengembalikan buku';
       }
     } catch (e) {
@@ -463,7 +610,8 @@ class DatabaseService {
 
 class AppNotification {
   static final ValueNotifier<bool> isVisible = ValueNotifier<bool>(false);
-  static ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _activeController;
+  static ScaffoldFeatureController<SnackBar, SnackBarClosedReason>?
+      _activeController;
 
   static void show(
     BuildContext context,

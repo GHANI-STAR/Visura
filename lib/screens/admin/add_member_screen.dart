@@ -1,9 +1,8 @@
-import 'dart:io';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:visura/core/widgets/visura_animations.dart';
 import '../../core/database/firebase_service.dart';
+import '../../core/utils/image_helper.dart';
 import 'face_enrollment_screen.dart';
 
 class AddMemberScreen extends StatefulWidget {
@@ -420,16 +419,15 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
                                                   child: SizedBox(
                                                     width: 90,
                                                     height: 90,
-                                                    child: kIsWeb
-                                                        ? Image.network(
-                                                            _facePhotoPath!,
-                                                            fit: BoxFit.cover,
-                                                          )
-                                                        : Image.file(
-                                                            File(
-                                                                _facePhotoPath!),
-                                                            fit: BoxFit.cover,
-                                                          ),
+                                                    child: ImageHelper.buildImage(
+                                                      _facePhotoPath,
+                                                      fit: BoxFit.cover,
+                                                      fallback: const Icon(
+                                                        Icons.person,
+                                                        size: 54,
+                                                        color: Color(0xFF1B4965),
+                                                      ),
+                                                    ),
                                                   ),
                                                 )
                                               : const Icon(
