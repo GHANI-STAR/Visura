@@ -1,7 +1,5 @@
 import 'dart:async';
-import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:camera/camera.dart';
 import 'package:visura/core/widgets/visura_animations.dart';
@@ -10,6 +8,8 @@ import 'package:visura/screens/admin/face_enrollment_screen.dart';
 
 import '../../core/database/firebase_service.dart';
 import '../../core/services/face_recognition_service.dart';
+import '../../core/utils/image_helper.dart';
+import '../../core/widgets/server_settings_dialog.dart';
 
 typedef JsonMap = Map<String, dynamic>;
 typedef DoubleList = List<double>;
@@ -182,23 +182,22 @@ class _FaceScanScreenState extends State<FaceScanScreen>
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              CircleAvatar(
-                radius: 42,
-                backgroundColor: const Color(0xFFEAF5F2),
-                backgroundImage: foto.isNotEmpty
-                    ? (foto.startsWith('http')
-                          ? NetworkImage(foto)
-                          : (kIsWeb
-                                ? NetworkImage(foto)
-                                : FileImage(File(foto)) as ImageProvider))
-                    : null,
-                child: foto.isEmpty
-                    ? const Icon(
-                        Icons.admin_panel_settings_rounded,
-                        size: 42,
-                        color: Color(0xFF145E53),
-                      )
-                    : null,
+              Builder(
+                builder: (context) {
+                  final imgProvider = ImageHelper.imageProvider(foto);
+                  return CircleAvatar(
+                    radius: 42,
+                    backgroundColor: const Color(0xFFEAF5F2),
+                    backgroundImage: imgProvider,
+                    child: imgProvider == null
+                        ? const Icon(
+                            Icons.admin_panel_settings_rounded,
+                            size: 42,
+                            color: Color(0xFF145E53),
+                          )
+                        : null,
+                  );
+                },
               ),
               const SizedBox(height: 14),
               Container(
@@ -351,10 +350,12 @@ class _FaceScanScreenState extends State<FaceScanScreen>
       if (!mounted) return;
 
       if (match != null) {
-        final bool isLunas = match['lunas'] == true;
+        final bool isLunas = DatabaseService.isMemberSubscriptionPaid(match);
+        final bool isInside = match['is_inside'] == true ||
+            DatabaseService.isMemberInside(match['npm']?.toString() ?? '');
         _autoScanTimer?.cancel();
 
-        if (!isLunas) {
+        if (!isLunas && !isInside) {
           setState(() {
             _recognizedMember = match;
             _scanAction = null;
@@ -376,30 +377,45 @@ class _FaceScanScreenState extends State<FaceScanScreen>
           return;
         }
 
-        final action = await DatabaseService.recordVisitor(
-          match['nama'],
-          match['npm'],
-          foto: match['foto'],
-        );
+        try {
+          final action = await DatabaseService.recordVisitor(
+            match['nama']?.toString() ?? '',
+            match['npm']?.toString() ?? '',
+            foto: match['foto']?.toString(),
+          );
 
-        if (!mounted) return;
-        setState(() {
-          _recognizedMember = match;
-          _scanAction = action;
-          _isUnpaidRejected = false;
-          _isFaceRejected = false;
-          _statusBadgeText = 'Tercatat: $action';
-        });
-
-        _startCooldownCountdown(8, () {
           if (!mounted) return;
           setState(() {
-            _recognizedMember = null;
-            _scanAction = null;
-            _statusBadgeText = 'Auto Scanner Aktif';
+            _recognizedMember = match;
+            _scanAction = action;
+            _isUnpaidRejected = false;
+            _isFaceRejected = false;
+            _statusBadgeText = 'Tercatat: $action';
           });
-          _startContinuousFaceScanning();
-        });
+
+          _startCooldownCountdown(8, () {
+            if (!mounted) return;
+            setState(() {
+              _recognizedMember = null;
+              _scanAction = null;
+              _statusBadgeText = 'Auto Scanner Aktif';
+            });
+            _startContinuousFaceScanning();
+          });
+        } catch (e) {
+          debugPrint('Gagal mencatat presensi ke server: $e');
+          if (!mounted) return;
+          setState(() {
+            _statusBadgeText = 'Gagal Koneksi Server';
+          });
+          _startCooldownCountdown(4, () {
+            if (!mounted) return;
+            setState(() {
+              _statusBadgeText = 'Auto Scanner Aktif';
+            });
+            _startContinuousFaceScanning();
+          });
+        }
       } else {
         _autoScanTimer?.cancel();
 
@@ -435,8 +451,10 @@ class _FaceScanScreenState extends State<FaceScanScreen>
     final nameController = TextEditingController();
     final passController = TextEditingController();
     DoubleList? capturedEmbedding;
+    List<DoubleList>? capturedEmbeddings;
     String capturedPhotoPath = '';
     bool isCapturing = false;
+    bool isSaving = false;
     String? errorText;
 
     await showDialog(
@@ -556,6 +574,7 @@ class _FaceScanScreenState extends State<FaceScanScreen>
                                   setState(() => _isCameraReady = false);
                                 }
                                 await oldCam?.dispose();
+                                if (!mounted) return;
 
                                 final adminName = nameController.text.trim();
                                 final result = await Navigator.push<JsonMap>(
@@ -569,12 +588,27 @@ class _FaceScanScreenState extends State<FaceScanScreen>
                                   ),
                                 );
 
+                                if (!ctx.mounted) return;
                                 if (result != null &&
                                     result['embedding'] != null) {
+                                  final rawMulti = result['embeddings'];
+                                  List<DoubleList>? parsedMulti;
+                                  if (rawMulti is List) {
+                                    parsedMulti = rawMulti
+                                        .whereType<List>()
+                                        .map(
+                                          (vec) => vec
+                                              .map((e) => (e as num).toDouble())
+                                              .toList(),
+                                        )
+                                        .toList();
+                                  }
                                   setDialogState(() {
-                                    capturedEmbedding = DoubleList.from(
-                                      result['embedding'] as List,
-                                    );
+                                    capturedEmbedding =
+                                        (result['embedding'] as List)
+                                            .map((e) => (e as num).toDouble())
+                                            .toList();
+                                    capturedEmbeddings = parsedMulti;
                                     capturedPhotoPath =
                                         result['photoPath']?.toString() ?? '';
                                     isCapturing = false;
@@ -585,6 +619,7 @@ class _FaceScanScreenState extends State<FaceScanScreen>
                                   if (mounted) {
                                     await _initCamera();
                                   }
+                                  if (!ctx.mounted) return;
                                   setDialogState(() {
                                     isCapturing = false;
                                   });
@@ -608,7 +643,7 @@ class _FaceScanScreenState extends State<FaceScanScreen>
               ),
               actions: [
                 TextButton(
-                  onPressed: () => Navigator.pop(ctx),
+                  onPressed: isSaving ? null : () => Navigator.pop(ctx),
                   child: const Text(
                     'Batal',
                     style: TextStyle(color: Colors.grey),
@@ -621,38 +656,68 @@ class _FaceScanScreenState extends State<FaceScanScreen>
                       borderRadius: BorderRadius.circular(10),
                     ),
                   ),
-                  onPressed: () async {
-                    final nama = nameController.text.trim();
-                    final pass = passController.text.trim();
-                    if (nama.isEmpty || pass.isEmpty) {
-                      setDialogState(() {
-                        errorText = 'Nama dan password wajib diisi!';
-                      });
-                      return;
-                    }
-                    if (capturedEmbedding == null) {
-                      setDialogState(() {
-                        errorText = 'Silakan scan wajah admin terlebih dahulu!';
-                      });
-                      return;
-                    }
+                  onPressed: isSaving
+                      ? null
+                      : () async {
+                          final nama = nameController.text.trim();
+                          final pass = passController.text.trim();
+                          if (nama.isEmpty || pass.isEmpty) {
+                            setDialogState(() {
+                              errorText = 'Nama dan password wajib diisi!';
+                            });
+                            return;
+                          }
+                          if (capturedEmbedding == null) {
+                            setDialogState(() {
+                              errorText =
+                                  'Silakan scan wajah admin terlebih dahulu!';
+                            });
+                            return;
+                          }
 
-                    await DatabaseService.addAdmin(
-                      nama: nama,
-                      password: pass,
-                      faceEmbedding: capturedEmbedding!,
-                      foto: capturedPhotoPath,
-                    );
+                          setDialogState(() {
+                            isSaving = true;
+                            errorText = null;
+                          });
 
-                    if (ctx.mounted) Navigator.pop(ctx);
-                    if (mounted) {
-                      _goToAdminHome(adminName: nama);
-                    }
-                  },
-                  child: const Text(
-                    'Simpan',
-                    style: TextStyle(color: Colors.white),
-                  ),
+                          try {
+                            await DatabaseService.addAdmin(
+                              nama: nama,
+                              password: pass,
+                              faceEmbedding: capturedEmbedding!,
+                              foto: capturedPhotoPath,
+                              embeddings: capturedEmbeddings,
+                            );
+
+                            if (ctx.mounted) Navigator.pop(ctx);
+                            if (mounted) {
+                              _goToAdminHome(adminName: nama);
+                            }
+                          } catch (e) {
+                            if (ctx.mounted) {
+                              setDialogState(() {
+                                isSaving = false;
+                                errorText = e.toString().replaceFirst(
+                                  'Exception: ',
+                                  '',
+                                );
+                              });
+                            }
+                          }
+                        },
+                  child: isSaving
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text(
+                          'Simpan',
+                          style: TextStyle(color: Colors.white),
+                        ),
                 ),
               ],
             );
@@ -662,8 +727,12 @@ class _FaceScanScreenState extends State<FaceScanScreen>
     );
 
     _isDialogOpen = false;
-    if (mounted && _isCameraReady) {
-      _startContinuousFaceScanning();
+    if (mounted) {
+      if (!_isCameraReady || _controller == null) {
+        await _initCamera();
+      } else {
+        _startContinuousFaceScanning();
+      }
     }
   }
 
@@ -841,18 +910,21 @@ class _FaceScanScreenState extends State<FaceScanScreen>
                     ),
                     child: Row(
                       children: [
-                        Image.asset(
-                          'assets/logo.png',
-                          height: 28,
-                          errorBuilder: (context, error, stackTrace) =>
-                              const Text(
-                                'Visura',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.bold,
-                                ),
+                        GestureDetector(
+                          onLongPress: () => showServerSettingsDialog(context),
+                          child: Image.asset(
+                            'assets/logo.png',
+                            height: 28,
+                            errorBuilder: (context, error, stackTrace) =>
+                                const Text(
+                              'Visura',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
                               ),
+                            ),
+                          ),
                         ),
                         const SizedBox(width: 8),
                         Expanded(
@@ -1062,23 +1134,22 @@ class _FaceScanScreenState extends State<FaceScanScreen>
         children: [
           Row(
             children: [
-              CircleAvatar(
-                radius: 24,
-                backgroundColor: const Color(0xFFFFEBEE),
-                backgroundImage: foto.isNotEmpty
-                    ? (foto.startsWith('http')
-                          ? NetworkImage(foto)
-                          : (kIsWeb
-                                ? NetworkImage(foto)
-                                : FileImage(File(foto)) as ImageProvider))
-                    : null,
-                child: foto.isEmpty
-                    ? const Icon(
-                        Icons.person_off_rounded,
-                        size: 28,
-                        color: Color(0xFFC02227),
-                      )
-                    : null,
+              Builder(
+                builder: (context) {
+                  final imgProvider = ImageHelper.imageProvider(foto);
+                  return CircleAvatar(
+                    radius: 24,
+                    backgroundColor: const Color(0xFFFFEBEE),
+                    backgroundImage: imgProvider,
+                    child: imgProvider == null
+                        ? const Icon(
+                            Icons.person_off_rounded,
+                            size: 28,
+                            color: Color(0xFFC02227),
+                          )
+                        : null,
+                  );
+                },
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -1319,23 +1390,22 @@ class _FaceScanScreenState extends State<FaceScanScreen>
                 flex: 38,
                 child: Row(
                   children: [
-                    CircleAvatar(
-                      radius: 24,
-                      backgroundColor: const Color(0xFFDCE8F5),
-                      backgroundImage: foto.isNotEmpty
-                          ? (foto.startsWith('http')
-                                ? NetworkImage(foto)
-                                : (kIsWeb
-                                      ? NetworkImage(foto)
-                                      : FileImage(File(foto)) as ImageProvider))
-                          : null,
-                      child: foto.isEmpty
-                          ? const Icon(
-                              Icons.person,
-                              size: 28,
-                              color: Color(0xFF1B4965),
-                            )
-                          : null,
+                    Builder(
+                      builder: (context) {
+                        final imgProvider = ImageHelper.imageProvider(foto);
+                        return CircleAvatar(
+                          radius: 24,
+                          backgroundColor: const Color(0xFFDCE8F5),
+                          backgroundImage: imgProvider,
+                          child: imgProvider == null
+                              ? const Icon(
+                                  Icons.person,
+                                  size: 28,
+                                  color: Color(0xFF1B4965),
+                                )
+                              : null,
+                        );
+                      },
                     ),
                     const SizedBox(width: 8),
                     Expanded(

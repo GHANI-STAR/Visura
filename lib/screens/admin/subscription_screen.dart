@@ -1,6 +1,4 @@
 import 'dart:async';
-import 'dart:io';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../core/database/firebase_service.dart';
@@ -585,21 +583,20 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                         ),
                         child: Row(
                           children: [
-                            CircleAvatar(
-                              radius: 24,
-                              backgroundColor: const Color(0xFFDCE8F5),
-                              backgroundImage: foto.isNotEmpty
-                                  ? (foto.startsWith('http')
-                                      ? NetworkImage(foto)
-                                      : (kIsWeb
-                                          ? NetworkImage(foto)
-                                          : FileImage(File(foto))
-                                              as ImageProvider))
-                                  : null,
-                              child: foto.isEmpty
-                                  ? const Icon(Icons.person,
-                                      color: Color(0xFF1B4965))
-                                  : null,
+                            Builder(
+                              builder: (context) {
+                                final imgProvider =
+                                    ImageHelper.imageProvider(foto);
+                                return CircleAvatar(
+                                  radius: 24,
+                                  backgroundColor: const Color(0xFFDCE8F5),
+                                  backgroundImage: imgProvider,
+                                  child: imgProvider == null
+                                      ? const Icon(Icons.person,
+                                          color: Color(0xFF1B4965))
+                                      : null,
+                                );
+                              },
                             ),
                             const SizedBox(width: 12),
                             Expanded(
@@ -1174,19 +1171,18 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
         children: [
           Row(
             children: [
-              CircleAvatar(
-                radius: 24,
-                backgroundColor: const Color(0xFFDCE8F5),
-                backgroundImage: foto.isNotEmpty
-                    ? (foto.startsWith('http')
-                        ? NetworkImage(foto)
-                        : (kIsWeb
-                            ? NetworkImage(foto)
-                            : FileImage(File(foto)) as ImageProvider))
-                    : null,
-                child: foto.isEmpty
-                    ? const Icon(Icons.person, color: Color(0xFF1B4965))
-                    : null,
+              Builder(
+                builder: (context) {
+                  final imgProvider = ImageHelper.imageProvider(foto);
+                  return CircleAvatar(
+                    radius: 24,
+                    backgroundColor: const Color(0xFFDCE8F5),
+                    backgroundImage: imgProvider,
+                    child: imgProvider == null
+                        ? const Icon(Icons.person, color: Color(0xFF1B4965))
+                        : null,
+                  );
+                },
               ),
               const SizedBox(width: 14),
               Expanded(

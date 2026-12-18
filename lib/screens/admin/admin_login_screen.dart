@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:visura/core/widgets/visura_animations.dart';
 import 'package:visura/screens/admin/admin_home_screen.dart';
 import 'package:visura/screens/kiosk/face_scan_screen.dart';
+import '../../core/database/firebase_service.dart';
 
 class AdminLoginScreen extends StatefulWidget {
   const AdminLoginScreen({super.key});
@@ -14,41 +15,54 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
   bool _obscurePassword = true;
+  bool _isLoading = false;
   String? _errorMessage;
   int _shakeCount = 0;
 
-  static const String _validEmail = 'a';
-  static const String _validPassword = '1';
-
-  void _handleLogin() {
-    final email = _emailController.text.trim();
+  Future<void> _handleLogin() async {
+    if (_isLoading) return;
     final password = _passwordController.text.trim();
 
-    if (email.isEmpty || password.isEmpty) {
+    if (password.isEmpty) {
       setState(() {
-        _errorMessage = 'Email dan password tidak boleh kosong!';
+        _errorMessage = 'Password tidak boleh kosong!';
         _shakeCount++;
       });
       return;
     }
 
-    if (email == _validEmail && password == _validPassword) {
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+
+    try {
+      final admin = await DatabaseService.verifyAdminPassword(password);
+      if (!mounted) return;
+      if (admin != null) {
+        Navigator.pushReplacement(
+          context,
+          VisuraRoute(
+            page: const AdminHomeScreen(),
+            type: VisuraTransitionType.fadeScale,
+          ),
+        );
+      } else {
+        setState(() {
+          _errorMessage = 'Password admin salah!';
+          _shakeCount++;
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
       setState(() {
-        _errorMessage = null;
-      });
-      Navigator.pushReplacement(
-        context,
-        VisuraRoute(
-          page: const AdminHomeScreen(),
-          type: VisuraTransitionType.fadeScale,
-        ),
-      );
-    } else {
-      setState(() {
-        _errorMessage =
-            'Email atau password salah! (Coba: $_validEmail / $_validPassword)';
+        _errorMessage = e.toString().replaceFirst('Exception: ', '');
         _shakeCount++;
       });
+    } finally {
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
     }
   }
 
@@ -251,7 +265,7 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
                                   borderRadius: BorderRadius.circular(25),
                                 ),
                               ),
-                              onPressed: _handleLogin,
+                              onPressed: _isLoading ? null : _handleLogin,
                               child: const Text(
                                 'Masuk ke Dasbor',
                                 style: TextStyle(

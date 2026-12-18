@@ -361,16 +361,20 @@ class _DashboardTabState extends State<DashboardTab> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Image.asset(
-                            'assets/logo.png',
-                            height: 32,
-                            errorBuilder: (context, error, stackTrace) =>
-                                const Text(
-                              'Visura',
-                              style: TextStyle(
-                                fontSize: 22,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.white,
+                          GestureDetector(
+                            onLongPress: () =>
+                                showServerSettingsDialog(this.context),
+                            child: Image.asset(
+                              'assets/logo.png',
+                              height: 32,
+                              errorBuilder: (context, error, stackTrace) =>
+                                  const Text(
+                                'Visura',
+                                style: TextStyle(
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.white,
+                                ),
                               ),
                             ),
                           ),

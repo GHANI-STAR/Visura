@@ -4,7 +4,6 @@ import 'package:camera/camera.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:visura/core/database/firebase_service.dart';
 import 'package:visura/core/services/api_servicec.dart';
-import 'package:visura/core/widgets/server_settings_dialog.dart';
 import 'package:visura/core/widgets/visura_animations.dart';
 import 'screens/kiosk/face_scan_screen.dart';
 

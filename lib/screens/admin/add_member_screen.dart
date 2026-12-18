@@ -1,9 +1,8 @@
-import 'dart:io';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:visura/core/widgets/visura_animations.dart';
 import '../../core/database/firebase_service.dart';
+import '../../core/utils/image_helper.dart';
 import 'face_enrollment_screen.dart';
 
 class AddMemberScreen extends StatefulWidget {
@@ -47,6 +46,7 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
   List<double>? _faceEmbedding;
   dynamic _faceEmbeddingsMulti;
   int _shakeCount = 0;
+  bool _isSaving = false;
 
   @override
   void dispose() {
@@ -116,7 +116,9 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
         _facePhotoPath =
             result['photoPath'] ?? result['foto'] ?? result['mainPhotoPath'];
         if (result['embedding'] != null) {
-          _faceEmbedding = List<double>.from(result['embedding']);
+          _faceEmbedding = (result['embedding'] as List)
+              .map((e) => (e as num).toDouble())
+              .toList();
         }
         if (result['embeddings'] != null) {
           _faceEmbeddingsMulti = result['embeddings'];
@@ -133,6 +135,8 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
   }
 
   Future<void> _saveMember() async {
+    if (_isSaving) return;
+
     if (_namaController.text.trim().isEmpty ||
         _npmController.text.trim().isEmpty) {
       setState(() => _shakeCount++);
@@ -144,6 +148,8 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
       );
       return;
     }
+
+    setState(() => _isSaving = true);
 
     final newMemberData = {
       'nama': _namaController.text.trim(),
@@ -164,13 +170,24 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
       'unpaid_fines': <Map<String, dynamic>>[],
     };
 
-    await DatabaseService.addMember(newMemberData);
+    try {
+      await DatabaseService.addMember(newMemberData);
 
-    if (!mounted) return;
-    Navigator.pop(
-      context,
-      'Anggota "${_namaController.text.trim()}" terdaftar! Silakan bayar iuran di menu Pembayaran.',
-    );
+      if (!mounted) return;
+      Navigator.pop(
+        context,
+        'Anggota "${_namaController.text.trim()}" terdaftar! Silakan bayar iuran di menu Pembayaran.',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      AppNotification.show(
+        context,
+        e.toString().replaceFirst('Exception: ', ''),
+        backgroundColor: const Color(0xFFC02227),
+      );
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
   }
 
   @override
@@ -408,16 +425,16 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
                                                   child: SizedBox(
                                                     width: 90,
                                                     height: 90,
-                                                    child: kIsWeb
-                                                        ? Image.network(
-                                                            _facePhotoPath!,
-                                                            fit: BoxFit.cover,
-                                                          )
-                                                        : Image.file(
-                                                            File(
-                                                                _facePhotoPath!),
-                                                            fit: BoxFit.cover,
-                                                          ),
+                                                    child: ImageHelper.buildImage(
+                                                      _facePhotoPath,
+                                                      fit: BoxFit.cover,
+                                                      fallback: const Icon(
+                                                        Icons.person,
+                                                        size: 54,
+                                                        color:
+                                                            Color(0xFF1B4965),
+                                                      ),
+                                                    ),
                                                   ),
                                                 )
                                               : const Icon(

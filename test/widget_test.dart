@@ -1,5 +1,8 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:visura/core/database/firebase_service.dart';
 import 'package:visura/screens/admin/book_detail_screen.dart';
 import 'package:visura/screens/admin/subscription_screen.dart';
@@ -313,6 +316,226 @@ void main() {
       expect(find.textContaining('Denda "Jaringan Komputer"'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
+    });
+  });
+
+  group('Koneksi HTTP Frontend <-> Backend API', () {
+    test('refreshAll, admin auth, CRUD, pinjam/kembali, pembayaran, dan scan-face terhubung ke endpoint backend', () async {
+      final List<String> calls = [];
+      final List<Map<String, dynamic>> serverMembers = [
+        {
+          'id': 'm1',
+          'nama': 'Budi',
+          'npm': '5240411001',
+          'prodi': 'Informatika',
+          'lunas': false,
+          'kekurangan_iuran': '2.000,00',
+          'borrowed_books': <Map<String, dynamic>>[],
+          'unpaid_fines': <Map<String, dynamic>>[],
+          'is_inside': false,
+        },
+      ];
+      final List<Map<String, dynamic>> serverAdmins = [];
+      final List<Map<String, dynamic>> serverPayments = [
+        {
+          'id': 'legacy_p1',
+          'jenis': 'denda',
+          'member_id': 'm1',
+          'nama': 'Budi',
+          'npm': '5240411001',
+          'nominal_bayar': 2000,
+          'metode_pembayaran': 'QRIS',
+          'items': [
+            {'kode': '101', 'judul': 'Algoritma'},
+          ],
+          'paid_at': '2026-12-18T12:00:00',
+        },
+      ];
+
+      DatabaseService.resetForTest(inMemory: false);
+      DatabaseService.httpClientOverride = MockClient((request) async {
+        final method = request.method;
+        final path = request.url.path;
+        calls.add('$method $path');
+
+        if (method == 'GET' && path == '/members') {
+          return http.Response(jsonEncode(serverMembers), 200);
+        }
+        if (method == 'GET' && path == '/books') {
+          return http.Response(
+            jsonEncode([
+              {
+                'id': 'b1',
+                'judul': 'Clean Code',
+                'kode': '101',
+                'penulis': 'Robert Martin',
+                'kategori': 'Informatika & Komputer',
+                'tahun_terbit': '2020',
+                'deskripsi': 'Buku',
+                'cover': '',
+              },
+            ]),
+            200,
+          );
+        }
+        if (method == 'GET' && path == '/visitor-logs') {
+          return http.Response(jsonEncode([]), 200);
+        }
+        if (method == 'GET' && path == '/stats') {
+          return http.Response(
+            jsonEncode({
+              'total_pengunjung': '0',
+              'buku_dipinjam': '0',
+              'buku_lewat': '0',
+              'tunggakan_iuran': '1',
+              'total_denda_aktif': '0',
+            }),
+            200,
+          );
+        }
+        if (method == 'GET' && path == '/admins') {
+          return http.Response(jsonEncode(serverAdmins), 200);
+        }
+        if (method == 'GET' && path == '/payments') {
+          return http.Response(jsonEncode(serverPayments), 200);
+        }
+        if (method == 'POST' && path == '/admin/register') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          final newAdmin = {
+            'id': 'adm1',
+            'username': body['username'],
+            'nama': body['username'],
+            'foto': body['foto'] ?? '',
+          };
+          serverAdmins.add(newAdmin);
+          return http.Response(
+            jsonEncode({'status': 'success', 'id': 'adm1', 'admin': newAdmin}),
+            200,
+          );
+        }
+        if (method == 'POST' && path == '/admin/login') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          if (body['password'] == 'rahasia') {
+            return http.Response(
+              jsonEncode({
+                'status': 'success',
+                'admin': {'id': 'adm1', 'nama': 'Admin1', 'username': 'Admin1'},
+              }),
+              200,
+            );
+          }
+          return http.Response(jsonEncode({'detail': 'Password salah'}), 401);
+        }
+        if (method == 'POST' && path == '/members') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          serverMembers.add({
+            'id': 'm2',
+            ...body,
+          });
+          return http.Response(
+            jsonEncode({'status': 'success', 'id': 'm2'}),
+            200,
+          );
+        }
+        if (method == 'POST' && path == '/members/m1/borrow') {
+          return http.Response(jsonEncode({'status': 'success'}), 200);
+        }
+        if (method == 'POST' && path == '/members/m1/return/101') {
+          return http.Response(
+            jsonEncode({
+              'status': 'success',
+              'fineAmount': 2000,
+              'bookTitle': 'Clean Code',
+            }),
+            200,
+          );
+        }
+        if (method == 'POST' && path == '/payments/obligations') {
+          return http.Response(
+            jsonEncode({
+              'status': 'success',
+              'error': null,
+              'paidAmount': 4000,
+              'subscriptionPaid': 2000,
+              'finePaid': 2000,
+              'items': ['Iuran Perpustakaan', 'Denda "Clean Code"'],
+            }),
+            200,
+          );
+        }
+        if (method == 'POST' && path == '/scan-face') {
+          return http.Response(
+            jsonEncode({'status': 'success', 'aksi': 'Mengunjungi'}),
+            200,
+          );
+        }
+        return http.Response(jsonEncode({'detail': 'Not found'}), 404);
+      });
+
+      await DatabaseService.refreshAll();
+      expect(DatabaseService.isServerConnected.value, isTrue);
+      expect(calls, containsAll([
+        'GET /members',
+        'GET /books',
+        'GET /visitor-logs',
+        'GET /stats',
+        'GET /admins',
+        'GET /payments',
+      ]));
+
+      // Verifikasi normalisasi riwayat pembayaran legacy dari backend
+      final history = await DatabaseService.getPaymentHistory().first;
+      expect(history.length, 1);
+      expect(history.first['method'], 'QRIS');
+      expect(history.first['amount'], 2000);
+      expect(history.first['prodi'], 'Informatika');
+      expect(history.first['items'], ['Denda "Algoritma"']);
+
+      // Registrasi & login admin
+      final regRes = await DatabaseService.addAdmin(
+        nama: 'Admin1',
+        password: 'rahasia',
+        faceEmbedding: [0.1, 0.2, 0.3],
+      );
+      expect(regRes['id'], 'adm1');
+      final okAdmin = await DatabaseService.verifyAdminPassword('rahasia');
+      expect(okAdmin?['nama'], 'Admin1');
+      final badAdmin = await DatabaseService.verifyAdminPassword('salah');
+      expect(badAdmin, isNull);
+
+      // Tambah member, pinjam, kembali, bayar kewajiban, dan scan wajah
+      await DatabaseService.addMember({
+        'nama': 'Sari',
+        'npm': '5240411099',
+        'prodi': 'Sistem Informasi',
+        'tanggal_lahir': '1 Januari 2004',
+      });
+      final borrowErr = await DatabaseService.borrowBookToMember(
+        'm1',
+        {'kode': '101', 'judul': 'Clean Code'},
+      );
+      expect(borrowErr, isNull);
+
+      final retRes = await DatabaseService.returnBook('m1', '101');
+      expect(retRes['error'], isNull);
+      expect(retRes['fineAmount'], 2000);
+
+      final payRes = await DatabaseService.payMemberObligations('m1', 'Tunai');
+      expect(payRes['error'], isNull);
+      expect(payRes['paidAmount'], 4000);
+
+      final aksi = await DatabaseService.recordVisitor('Budi', '5240411001');
+      expect(aksi, 'Mengunjungi');
+
+      expect(calls, containsAll([
+        'POST /admin/register',
+        'POST /admin/login',
+        'POST /members',
+        'POST /members/m1/borrow',
+        'POST /members/m1/return/101',
+        'POST /payments/obligations',
+        'POST /scan-face',
+      ]));
     });
   });
 }

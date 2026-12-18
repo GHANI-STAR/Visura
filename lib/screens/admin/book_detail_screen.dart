@@ -1,6 +1,4 @@
 import 'dart:async';
-import 'dart:io';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -388,13 +386,23 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                     'deskripsi': deskripsiCtrl.text.trim(),
                     'cover': editCover,
                   };
-                  await DatabaseService.updateBook(_currentBook['id'], updated);
-                  if (!mounted) return;
-                  setState(() => _currentBook.addAll(updated));
-                  if (ctx.mounted) {
-                    Navigator.pop(ctx);
+                  try {
+                    await DatabaseService.updateBook(
+                        _currentBook['id'], updated);
+                    if (!mounted) return;
+                    setState(() => _currentBook.addAll(updated));
+                    if (ctx.mounted) {
+                      Navigator.pop(ctx);
+                    }
+                    AppNotification.show(context, 'Buku berhasil diperbarui!');
+                  } catch (e) {
+                    if (!mounted) return;
+                    AppNotification.show(
+                      context,
+                      e.toString().replaceFirst('Exception: ', ''),
+                      backgroundColor: const Color(0xFFC02227),
+                    );
                   }
-                  AppNotification.show(context, 'Buku berhasil diperbarui!');
                 },
                 child: const Text(
                   'Simpan',

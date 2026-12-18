@@ -1,5 +1,4 @@
 import 'dart:math';
-import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'face_embedder_web.dart'
     if (dart.library.io) 'face_embedder_mobile.dart';

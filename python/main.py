@@ -9,7 +9,10 @@ from firebase_admin import firestore
 from pydantic import BaseModel
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from .firebase_config import db
+try:
+  from .firebase_config import db
+except ImportError:
+  from firebase_config import db
 
 app = FastAPI(
     title="Library Face Scan Backend",
@@ -33,7 +36,11 @@ app.add_middleware(
 # ==========================================
 DURASI_SEMESTER_HARI = int(os.getenv("DURASI_SEMESTER_HARI", "180"))
 DEFAULT_DURASI_PINJAM_MENIT = int(os.getenv("LOAN_DUE_MINUTES", "2"))
-DENDA_PER_MENIT = int(os.getenv("FINE_PER_MINUTE", "1000"))
+DENDA_PER_MENIT = int(os.getenv("FINE_PER_MINUTE", "2000"))
+SUBSCRIPTION_FEE_AMOUNT = int(os.getenv("SUBSCRIPTION_FEE_AMOUNT", "2000"))
+REQUIRE_KIOSK_PRESENCE_FOR_BORROW = (
+    os.getenv("REQUIRE_KIOSK_PRESENCE_FOR_BORROW", "false").lower() == "true"
+)
 DEFAULT_ADMIN_PASSWORD = os.getenv("DEFAULT_ADMIN_PASSWORD", "admin123")
 ADMIN_FACE_THRESHOLD = float(os.getenv("ADMIN_FACE_THRESHOLD", "0.65"))
 CROSS_ROLE_FACE_THRESHOLD = float(
@@ -120,6 +127,7 @@ class MemberModel(BaseModel):
   tagihan: Optional[str] = "2.000,00"
   is_inside: bool = False
   borrowed_books: List[BorrowedBook] = []
+  unpaid_fines: List[Dict[str, Any]] = []
   tanggal_berakhir_langganan: Optional[str] = None
 
 
@@ -133,6 +141,15 @@ class PayFineRequest(BaseModel):
   kode_buku: Optional[str] = None
   nominal_bayar: Optional[int] = None
   metode_pembayaran: Optional[str] = "Tunai"
+  return_overdue_books: bool = False
+
+
+class PayObligationsRequest(BaseModel):
+  member_id: str
+  method: str = "Tunai"
+  pay_subscription_fee: bool = True
+  pay_book_fines: bool = True
+  return_overdue_books: bool = False
 
 
 class BookModel(BaseModel):
@@ -153,7 +170,7 @@ class FaceScanRequest(BaseModel):
 
 class AdminRegisterRequest(BaseModel):
   username: str
-  foto: str
+  foto: Optional[str] = ""
   password: Optional[str] = None
   password_switch: bool = False
   face_embedding: Optional[List[float]] = None
@@ -515,6 +532,24 @@ def format_durasi(delta: timedelta) -> str:
   return f"{detik} dtk"
 
 
+def _parse_rupiah_amount(raw: Any, fallback: int = 0) -> int:
+  if raw is None:
+    return fallback
+  if isinstance(raw, bool):
+    return fallback
+  if isinstance(raw, (int, float)):
+    return round(raw)
+  text = str(raw).strip()
+  if not text or text == "0":
+    return 0
+  if "," in text:
+    parts = text.split(",")
+    if len(parts) == 2 and len(parts[1]) == 2 and "." in parts[0]:
+      text = parts[0]
+  digits = "".join(ch for ch in text if ch.isdigit())
+  return int(digits) if digits else fallback
+
+
 def check_due_status(book_data: dict) -> Dict[str, Any]:
   """Mengecek status tenggat buku dan menghitung denda keterlambatan per menit."""
   due_at_str = book_data.get("due_at")
@@ -545,10 +580,10 @@ def check_due_status(book_data: dict) -> Dict[str, Any]:
     sekarang = now_local()
     due_iso = batas_kembali.isoformat(timespec="seconds")
 
-    if sekarang > batas_kembali:
+    if sekarang >= batas_kembali:
       selisih = sekarang - batas_kembali
-      total_detik_telat = max(1, int(selisih.total_seconds()))
-      menit_terlambat = math.ceil(total_detik_telat / 60)
+      total_detik_telat = max(0, int(selisih.total_seconds()))
+      menit_terlambat = (total_detik_telat // 60) + 1
       denda_terhitung = menit_terlambat * DENDA_PER_MENIT
       denda_tagihan = 0 if denda_lunas else denda_terhitung
       status_text = (
@@ -635,19 +670,20 @@ def register_admin(admin: AdminRegisterRequest):
   """Daftar admin: 1 username unik (tetap disimpan) & 1 foto wajah. Ditolak jika sudah terdaftar sebagai mahasiswa."""
   try:
     username_clean = admin.username.strip()
-    foto_clean = admin.foto.strip()
+    foto_clean = (admin.foto or "").strip()
     if not username_clean:
       raise HTTPException(status_code=400, detail="Username admin wajib diisi")
-    if not foto_clean:
-      raise HTTPException(
-          status_code=400, detail="Foto wajah admin wajib diisi"
-      )
 
     candidate_embs = _extract_candidate_embeddings({
         "face_embedding": admin.face_embedding,
         "embedding": admin.embedding,
         "embeddings": admin.embeddings,
     })
+
+    if not foto_clean and not candidate_embs:
+      raise HTTPException(
+          status_code=400, detail="Foto wajah atau embedding admin wajib diisi"
+      )
 
     # Cek saling eksklusif: mahasiswa tidak bisa daftar sebagai admin
     _check_conflict_with_members(
@@ -733,8 +769,28 @@ def login_admin(login_data: AdminLoginRequest):
     if not login_data.password:
       raise HTTPException(status_code=400, detail="Password wajib diisi")
 
+    all_admins = list(db.collection("admins").stream())
+    if len(all_admins) == 0 and login_data.password.strip() in (
+        DEFAULT_ADMIN_PASSWORD,
+        "123",
+    ):
+      return {
+          "status": "success",
+          "message": "Login admin berhasil (mode bootstrap default)",
+          "need_password_change": True,
+          "admin": {
+              "id": "default",
+              "username": "Admin",
+              "nama": "Admin",
+              "foto": "",
+              "password_switch": False,
+              "is_default_password": True,
+              "biometrik_terdaftar": False,
+          },
+      }
+
     matched = []
-    for doc in db.collection("admins").stream():
+    for doc in all_admins:
       d = doc.to_dict() or {}
       stored_hash = d.get("password", "")
       if stored_hash and check_password_hash(stored_hash, login_data.password):
@@ -959,9 +1015,15 @@ def get_members():
       evaluated_books, total_denda = _decorate_borrowed_books(
           data.get("borrowed_books", [])
       )
+      raw_unpaid_fines = data.get("unpaid_fines") or []
+      unpaid_fines = [f for f in raw_unpaid_fines if isinstance(f, dict)]
+      returned_fine_total = sum(
+          _parse_rupiah_amount(f.get("amount"), 0) for f in unpaid_fines
+      )
       data["borrowed_books"] = evaluated_books
-      data["total_denda"] = total_denda
-      data["has_unpaid_fine"] = total_denda > 0
+      data["unpaid_fines"] = unpaid_fines
+      data["total_denda"] = total_denda + returned_fine_total
+      data["has_unpaid_fine"] = data["total_denda"] > 0
 
       result.append(data)
     return result
@@ -999,11 +1061,13 @@ def add_member(member: MemberModel):
     member_data["npm"] = npm_clean
     member_data["is_inside"] = False
     member_data["status_kehadiran"] = "Keluar"
+    member_data["unpaid_fines"] = member_data.get("unpaid_fines") or []
 
     if member.lunas:
       tgl_berakhir = hari_ini + timedelta(days=DURASI_SEMESTER_HARI)
       member_data["lunas"] = True
       member_data["kekurangan_iuran"] = "0"
+      member_data["tagihan"] = "0"
       member_data["tanggal_berakhir_langganan"] = tgl_berakhir.strftime(
           "%Y-%m-%d"
       )
@@ -1013,6 +1077,7 @@ def add_member(member: MemberModel):
     else:
       member_data["lunas"] = False
       member_data["kekurangan_iuran"] = member.kekurangan_iuran or "2.000,00"
+      member_data["tagihan"] = member.tagihan or "2.000,00"
       member_data["tanggal_berakhir_langganan"] = None
       status_msg = "Belum lunas iuran"
 
@@ -1039,15 +1104,20 @@ def renew_member_subscription(member_id: str, req: RenewSubscriptionRequest):
     m_data = doc.to_dict() or {}
     hari_ini = now_local().date()
     tgl_berakhir_baru = hari_ini + timedelta(days=DURASI_SEMESTER_HARI)
+    paid_sub = (
+        req.nominal_bayar if req.nominal_bayar > 0 else SUBSCRIPTION_FEE_AMOUNT
+    )
+    metode = (req.metode_pembayaran or "Tunai").strip() or "Tunai"
+    paid_at_iso = now_local().isoformat(timespec="seconds")
 
     update_payload = {
         "lunas": True,
         "kekurangan_iuran": "0",
-        "nominal_bayar": req.nominal_bayar,
+        "tagihan": "0",
+        "nominal_bayar": paid_sub,
         "tanggal_berakhir_langganan": tgl_berakhir_baru.strftime("%Y-%m-%d"),
+        "metode_pembayaran": metode,
     }
-    if req.metode_pembayaran:
-      update_payload["metode_pembayaran"] = req.metode_pembayaran
 
     doc_ref.update(update_payload)
 
@@ -1056,12 +1126,18 @@ def renew_member_subscription(member_id: str, req: RenewSubscriptionRequest):
         "member_id": member_id,
         "nama": m_data.get("nama", ""),
         "npm": m_data.get("npm", ""),
-        "nominal_bayar": req.nominal_bayar,
-        "metode_pembayaran": req.metode_pembayaran or "Tunai",
+        "prodi": m_data.get("prodi", "-"),
+        "method": metode,
+        "metode_pembayaran": metode,
+        "amount": paid_sub,
+        "nominal_bayar": paid_sub,
+        "subscription_paid": paid_sub,
+        "fine_paid": 0,
+        "items": ["Iuran Perpustakaan"],
         "keterangan": (
             f"Perpanjangan iuran s/d {tgl_berakhir_baru.strftime('%Y-%m-%d')}"
         ),
-        "paid_at": now_local().isoformat(timespec="seconds"),
+        "paid_at": paid_at_iso,
         "timestamp": firestore.SERVER_TIMESTAMP,
     })
 
@@ -1177,7 +1253,10 @@ def borrow_book_to_member(member_id: str, book: BorrowBookRequest):
     data = cek_dan_update_status_langganan(member_id, doc.to_dict() or {})
 
     # Validasi 1: Sudah bayar iuran
-    if not data.get("lunas", False):
+    if (
+        not data.get("lunas", False)
+        or _parse_rupiah_amount(data.get("kekurangan_iuran"), 0) > 0
+    ):
       raise HTTPException(
           status_code=403,
           detail=(
@@ -1186,8 +1265,8 @@ def borrow_book_to_member(member_id: str, book: BorrowBookRequest):
           ),
       )
 
-    # Validasi 2: Sudah presensi masuk di Kiosk perpustakaan
-    if not _get_member_inside_status(data):
+    # Validasi 2: Opsional - Sudah presensi masuk di Kiosk perpustakaan
+    if REQUIRE_KIOSK_PRESENCE_FOR_BORROW and not _get_member_inside_status(data):
       raise HTTPException(
           status_code=403,
           detail=(
@@ -1267,18 +1346,42 @@ def return_book_from_member(member_id: str, book_kode: str):
       )
 
     due_info = check_due_status(target_book)
-    if due_info["denda"] > 0 and not due_info["denda_lunas"]:
-      raise HTTPException(
-          status_code=400,
-          detail=(
-              f"Buku terlambat ({due_info['menit_terlambat']} mnt) dengan denda"
-              f" {format_rupiah(due_info['denda'])} belum dibayar. Harap lunasi"
-              " denda di halaman Pembayaran terlebih dahulu."
+    fine_amount = 0
+    unpaid_fines = [
+        dict(f) for f in (data.get("unpaid_fines") or []) if isinstance(f, dict)
+    ]
+    if (
+        due_info["isOverdue"]
+        and due_info["denda"] > 0
+        and not due_info["denda_lunas"]
+    ):
+      fine_amount = due_info["denda"]
+      returned_at_iso = now_local().isoformat(timespec="seconds")
+      unpaid_fines.append({
+          "id": (
+              f"fine_{int(now_local().timestamp() * 1000)}_"
+              f"{target_book.get('kode', book_kode)}"
           ),
-      )
+          "kode": target_book.get("kode", book_kode),
+          "judul": target_book.get("judul", "Buku"),
+          "amount": fine_amount,
+          "late_text": due_info["text"],
+          "borrowed_at": target_book.get("borrowed_at"),
+          "due_at": due_info["due_at"],
+          "returned_at": returned_at_iso,
+          "source": "returned",
+      })
 
-    doc_ref.update({"borrowed_books": updated_books})
-    return {"status": "success", "message": "Buku berhasil dikembalikan"}
+    doc_ref.update({
+        "borrowed_books": updated_books,
+        "unpaid_fines": unpaid_fines,
+    })
+    return {
+        "status": "success",
+        "message": "Buku berhasil dikembalikan",
+        "fineAmount": fine_amount,
+        "bookTitle": target_book.get("judul", "Buku"),
+    }
   except HTTPException:
     raise
   except Exception as e:
@@ -1296,11 +1399,20 @@ def get_unpaid_fines():
     grand_total = 0
     for doc in db.collection("members").stream():
       m = doc.to_dict() or {}
-      evaluated_books, total_denda = _decorate_borrowed_books(
+      evaluated_books, active_denda = _decorate_borrowed_books(
           m.get("borrowed_books", [])
       )
       unpaid_books = [b for b in evaluated_books if b["denda"] > 0]
-      if unpaid_books:
+      returned_fines = [
+          f
+          for f in (m.get("unpaid_fines") or [])
+          if isinstance(f, dict) and _parse_rupiah_amount(f.get("amount"), 0) > 0
+      ]
+      returned_total = sum(
+          _parse_rupiah_amount(f.get("amount"), 0) for f in returned_fines
+      )
+      total_denda = active_denda + returned_total
+      if unpaid_books or returned_fines:
         grand_total += total_denda
         items.append({
             "member_id": doc.id,
@@ -1309,6 +1421,7 @@ def get_unpaid_fines():
             "prodi": m.get("prodi", ""),
             "total_denda": total_denda,
             "buku_berdenda": unpaid_books,
+            "unpaid_fines": returned_fines,
         })
     return {
         "grand_total_denda": grand_total,
@@ -1329,11 +1442,18 @@ def pay_book_fine(req: PayFineRequest):
       raise HTTPException(status_code=404, detail="Mahasiswa tidak ditemukan")
 
     m_data = doc.to_dict() or {}
-    borrowed_books = m_data.get("borrowed_books", [])
+    borrowed_books = [
+        dict(b) for b in (m_data.get("borrowed_books") or []) if isinstance(b, dict)
+    ]
+    unpaid_fines = [
+        dict(f) for f in (m_data.get("unpaid_fines") or []) if isinstance(f, dict)
+    ]
     target_kode = (req.kode_buku or "").strip()
 
-    to_pay_indices = []
+    to_pay_indices = set()
+    to_pay_returned_indices = set()
     paid_items = []
+    item_labels = []
     total_tagihan = 0
     found_target_book = False
 
@@ -1343,20 +1463,37 @@ def pay_book_fine(req: PayFineRequest):
       found_target_book = True
       due_info = check_due_status(b)
       if due_info["denda"] > 0 and not due_info["denda_lunas"]:
-        to_pay_indices.append((idx, due_info["denda"]))
+        to_pay_indices.add(idx)
         paid_items.append({
             "kode": b.get("kode", ""),
             "judul": b.get("judul", ""),
             "menit_terlambat": due_info["menit_terlambat"],
             "denda": due_info["denda"],
         })
+        item_labels.append(f'Denda "{b.get("judul", "Buku")}"')
         total_tagihan += due_info["denda"]
+
+    for idx, f in enumerate(unpaid_fines):
+      if target_kode and f.get("kode") != target_kode:
+        continue
+      found_target_book = True
+      amt = _parse_rupiah_amount(f.get("amount"), 0)
+      if amt > 0:
+        to_pay_returned_indices.add(idx)
+        paid_items.append({
+            "kode": f.get("kode", ""),
+            "judul": f.get("judul", ""),
+            "menit_terlambat": 0,
+            "denda": amt,
+        })
+        item_labels.append(f'Denda "{f.get("judul", "Buku")}"')
+        total_tagihan += amt
 
     if target_kode and not found_target_book:
       raise HTTPException(
           status_code=404,
           detail=(
-              f"Buku dengan kode '{target_kode}' tidak sedang dipinjam"
+              f"Buku dengan kode '{target_kode}' tidak memiliki tagihan pada"
               " mahasiswa ini"
           ),
       )
@@ -1379,24 +1516,53 @@ def pay_book_fine(req: PayFineRequest):
           ),
       )
 
-    paid_at_iso = now_local().isoformat(timespec="seconds")
-    for idx, denda_buku in to_pay_indices:
-      borrowed_books[idx]["denda_lunas"] = True
-      borrowed_books[idx]["denda_dibayar"] = denda_buku
-      borrowed_books[idx]["denda_dibayar_at"] = paid_at_iso
+    sekarang = now_local()
+    paid_at_iso = sekarang.isoformat(timespec="seconds")
+    extended_due_iso = (
+        sekarang + timedelta(minutes=DEFAULT_DURASI_PINJAM_MENIT)
+    ).isoformat(timespec="seconds")
 
-    doc_ref.update({"borrowed_books": borrowed_books})
+    updated_borrowed = []
+    for idx, b in enumerate(borrowed_books):
+      if idx in to_pay_indices:
+        if not req.return_overdue_books:
+          due_info = check_due_status(b)
+          b["due_at"] = extended_due_iso
+          b["denda_lunas"] = False
+          b["denda_dibayar"] = due_info["denda"]
+          b["denda_dibayar_at"] = paid_at_iso
+          updated_borrowed.append(b)
+      else:
+        updated_borrowed.append(b)
 
+    remaining_unpaid_fines = [
+        f
+        for idx, f in enumerate(unpaid_fines)
+        if idx not in to_pay_returned_indices
+    ]
+
+    doc_ref.update({
+        "borrowed_books": updated_borrowed,
+        "unpaid_fines": remaining_unpaid_fines,
+    })
+
+    metode = (req.metode_pembayaran or "Tunai").strip() or "Tunai"
     payment_record = {
         "jenis": "denda",
         "member_id": doc.id,
         "nama": m_data.get("nama", ""),
         "npm": m_data.get("npm", ""),
-        "items": paid_items,
+        "prodi": m_data.get("prodi", "-"),
+        "method": metode,
+        "metode_pembayaran": metode,
+        "amount": total_tagihan,
         "nominal_tagihan": total_tagihan,
         "nominal_bayar": nominal_bayar,
         "kembalian": nominal_bayar - total_tagihan,
-        "metode_pembayaran": (req.metode_pembayaran or "Tunai").strip(),
+        "subscription_paid": 0,
+        "fine_paid": total_tagihan,
+        "items": item_labels,
+        "detail_items": paid_items,
         "paid_at": paid_at_iso,
         "timestamp": firestore.SERVER_TIMESTAMP,
     }
@@ -1413,6 +1579,123 @@ def pay_book_fine(req: PayFineRequest):
         "kembalian": nominal_bayar - total_tagihan,
         "items": paid_items,
         "paid_at": paid_at_iso,
+    }
+  except HTTPException:
+    raise
+  except Exception as e:
+    raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/payments/obligations", tags=["Payments & Fines"])
+def pay_member_obligations(req: PayObligationsRequest):
+  """Melunasi iuran semester dan/atau seluruh denda buku (aktif maupun yang sudah dikembalikan)."""
+  try:
+    doc_ref = db.collection("members").document(req.member_id.strip())
+    doc = doc_ref.get()
+    if not doc.exists:
+      raise HTTPException(status_code=404, detail="Mahasiswa tidak ditemukan")
+
+    m_data = cek_dan_update_status_langganan(doc.id, doc.to_dict() or {})
+    sekarang = now_local()
+    paid_at_iso = sekarang.isoformat(timespec="seconds")
+    extended_due_iso = (
+        sekarang + timedelta(minutes=DEFAULT_DURASI_PINJAM_MENIT)
+    ).isoformat(timespec="seconds")
+    tgl_berakhir_baru = (
+        sekarang.date() + timedelta(days=DURASI_SEMESTER_HARI)
+    ).strftime("%Y-%m-%d")
+
+    paid_subscription = 0
+    paid_fines = 0
+    paid_items: List[str] = []
+    update_fields: Dict[str, Any] = {}
+    metode = (req.method or "Tunai").strip() or "Tunai"
+
+    remaining_sub = _parse_rupiah_amount(m_data.get("kekurangan_iuran"), 0)
+    has_unpaid_sub = (not m_data.get("lunas", False)) or remaining_sub > 0
+
+    if req.pay_subscription_fee and has_unpaid_sub:
+      sub_amount = (
+          remaining_sub if remaining_sub > 0 else SUBSCRIPTION_FEE_AMOUNT
+      )
+      paid_subscription = sub_amount
+      update_fields.update({
+          "lunas": True,
+          "kekurangan_iuran": "0",
+          "tagihan": "0",
+          "nominal_bayar": sub_amount,
+          "tanggal_berakhir_langganan": tgl_berakhir_baru,
+          "metode_pembayaran": metode,
+      })
+      paid_items.append("Iuran Perpustakaan")
+
+    if req.pay_book_fines:
+      raw_unpaid_fines = m_data.get("unpaid_fines") or []
+      for f in raw_unpaid_fines:
+        if isinstance(f, dict):
+          amt = _parse_rupiah_amount(f.get("amount"), 0)
+          if amt > 0:
+            paid_fines += amt
+            paid_items.append(f'Denda "{f.get("judul", "Buku")}"')
+      update_fields["unpaid_fines"] = []
+
+      raw_borrowed = m_data.get("borrowed_books") or []
+      updated_borrowed = []
+      for b in raw_borrowed:
+        if not isinstance(b, dict):
+          continue
+        b_copy = dict(b)
+        due_info = check_due_status(b_copy)
+        if (
+            due_info["isOverdue"]
+            and due_info["denda"] > 0
+            and not due_info["denda_lunas"]
+        ):
+          paid_fines += due_info["denda"]
+          paid_items.append(f'Denda "{b_copy.get("judul", "Buku")}"')
+          if not req.return_overdue_books:
+            b_copy["due_at"] = extended_due_iso
+            b_copy["denda_lunas"] = False
+            b_copy["denda_dibayar"] = due_info["denda"]
+            b_copy["denda_dibayar_at"] = paid_at_iso
+            updated_borrowed.append(b_copy)
+        else:
+          updated_borrowed.append(b_copy)
+      update_fields["borrowed_books"] = updated_borrowed
+
+    total_paid = paid_subscription + paid_fines
+    if total_paid > 0:
+      if update_fields:
+        doc_ref.update(update_fields)
+      jenis = (
+          "campuran"
+          if (paid_subscription > 0 and paid_fines > 0)
+          else ("denda" if paid_fines > 0 else "iuran")
+      )
+      db.collection("payments").add({
+          "jenis": jenis,
+          "member_id": doc.id,
+          "nama": m_data.get("nama", ""),
+          "npm": m_data.get("npm", ""),
+          "prodi": m_data.get("prodi", "-"),
+          "method": metode,
+          "metode_pembayaran": metode,
+          "amount": total_paid,
+          "nominal_bayar": total_paid,
+          "subscription_paid": paid_subscription,
+          "fine_paid": paid_fines,
+          "items": paid_items,
+          "paid_at": paid_at_iso,
+          "timestamp": firestore.SERVER_TIMESTAMP,
+      })
+
+    return {
+        "status": "success",
+        "error": None,
+        "paidAmount": total_paid,
+        "subscriptionPaid": paid_subscription,
+        "finePaid": paid_fines,
+        "items": paid_items,
     }
   except HTTPException:
     raise
@@ -1586,7 +1869,10 @@ def scan_face_endpoint(scan: FaceScanRequest):
     aksi = "Keluar" if is_inside else "Mengunjungi"
 
     # Hanya blokir saat MASUK jika iuran belum lunas
-    if aksi == "Mengunjungi" and not m_data.get("lunas", False):
+    if aksi == "Mengunjungi" and (
+        not m_data.get("lunas", False)
+        or _parse_rupiah_amount(m_data.get("kekurangan_iuran"), 0) > 0
+    ):
       raise HTTPException(
           status_code=403,
           detail=(
@@ -1650,11 +1936,16 @@ def get_dashboard_stats():
 
     for doc in members_docs:
       m = cek_dan_update_status_langganan(doc.id, doc.to_dict() or {})
-      if not m.get("lunas", False):
-        unpaid_count += 1
+      remaining_sub = _parse_rupiah_amount(m.get("kekurangan_iuran"), 0)
+      has_unpaid_sub = (not m.get("lunas", False)) or remaining_sub > 0
 
       if _get_member_inside_status(m):
         inside_count += 1
+
+      member_denda = 0
+      for f in m.get("unpaid_fines") or []:
+        if isinstance(f, dict):
+          member_denda += _parse_rupiah_amount(f.get("amount"), 0)
 
       borrowed_list = m.get("borrowed_books", [])
       total_borrowed += len(borrowed_list)
@@ -1662,7 +1953,11 @@ def get_dashboard_stats():
         due = check_due_status(b)
         if due["isOverdue"]:
           overdue_count += 1
-        total_denda_aktif += due["denda"]
+        member_denda += due["denda"]
+
+      total_denda_aktif += member_denda
+      if has_unpaid_sub or member_denda > 0:
+        unpaid_count += 1
 
     overdue_str = str(overdue_count)
     return {

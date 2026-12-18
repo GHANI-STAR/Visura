@@ -1,6 +1,4 @@
 import 'dart:async';
-import 'dart:io';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:visura/core/widgets/visura_animations.dart';
 import '../../core/database/firebase_service.dart';
@@ -677,28 +675,18 @@ class _BookListScreenState extends State<BookListScreen> {
                                                                     height: 64,
                                                                     color: const Color(
                                                                         0xFFEFF2F5),
-                                                                    child: cover
-                                                                            .isNotEmpty
-                                                                        ? (cover.startsWith('http')
-                                                                            ? Image.network(
-                                                                                cover,
-                                                                                fit: BoxFit.cover,
-                                                                              )
-                                                                            : (kIsWeb
-                                                                                ? Image.network(
-                                                                                    cover,
-                                                                                    fit: BoxFit.cover,
-                                                                                  )
-                                                                                : Image.file(
-                                                                                    File(cover),
-                                                                                    fit: BoxFit.cover,
-                                                                                  )))
-                                                                        : const Icon(
-                                                                            Icons
-                                                                                .menu_book_rounded,
-                                                                            color:
-                                                                                Color(0xFF145E53),
-                                                                          ),
+                                                                    child: ImageHelper.buildImage(
+                                                                      cover,
+                                                                      fit: BoxFit
+                                                                          .cover,
+                                                                      fallback:
+                                                                          const Icon(
+                                                                        Icons
+                                                                            .menu_book_rounded,
+                                                                        color: Color(
+                                                                            0xFF145E53),
+                                                                      ),
+                                                                    ),
                                                                   ),
                                                                 ),
                                                               ),
