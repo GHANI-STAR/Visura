@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:visura/core/widgets/visura_animations.dart';
 import 'package:visura/screens/admin/admin_home_screen.dart';
-import 'package:visura/main.dart';
+import 'package:visura/screens/kiosk/face_scan_screen.dart';
 
 class AdminLoginScreen extends StatefulWidget {
   const AdminLoginScreen({super.key});
@@ -90,7 +90,7 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
                       Navigator.pushReplacement(
                         context,
                         VisuraRoute(
-                          page: const DeviceModeScreen(),
+                          page: const FaceScanScreen(),
                           type: VisuraTransitionType.fadeScale,
                         ),
                       );

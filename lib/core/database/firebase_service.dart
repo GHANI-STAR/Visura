@@ -407,6 +407,112 @@ class DatabaseService {
       StreamController<List<Map<String, dynamic>>>.broadcast();
   static final List<Map<String, dynamic>> _booksList = [];
 
+  static Stream<List<Map<String, dynamic>>> getPaymentHistory() {
+    Future.microtask(
+      () => _paymentHistoryController.add(List.from(_paymentHistoryList)),
+    );
+    return _paymentHistoryController.stream;
+  }
+
+  /// Memproses pembayaran iuran dan/atau denda buku untuk [memberId].
+  static Future<Map<String, dynamic>> payMemberObligations(
+    String memberId,
+    String method, {
+    bool paySubscriptionFee = true,
+    bool payBookFines = true,
+    bool returnOverdueBooks = false,
+    DateTime? now,
+  }) async {
+    final memberIndex = _membersList.indexWhere((m) => m['id'] == memberId);
+    if (memberIndex == -1) {
+      return {'error': 'Mahasiswa tidak ditemukan!', 'paidAmount': 0};
+    }
+
+    final currentTime = now ?? DateTime.now();
+    final member = Map<String, dynamic>.from(_membersList[memberIndex]);
+    final summary = getMemberBillingSummary(member, now: currentTime);
+
+    int paidSubscription = 0;
+    int paidFines = 0;
+    final List<String> paidItems = [];
+
+    if (paySubscriptionFee && summary['hasUnpaidSubscription'] == true) {
+      paidSubscription = summary['subscriptionAmount'] as int;
+      member['lunas'] = true;
+      member['kekurangan_iuran'] = '0';
+      member['tagihan'] = '0';
+      paidItems.add('Iuran Perpustakaan');
+    }
+
+    if (payBookFines && (summary['totalFineAmount'] as int) > 0) {
+      paidFines = summary['totalFineAmount'] as int;
+
+      final returnedFines =
+          summary['returnedFines'] as List<Map<String, dynamic>>;
+      for (final fine in returnedFines) {
+        paidItems.add('Denda "${fine['judul']}"');
+      }
+      member['unpaid_fines'] = <Map<String, dynamic>>[];
+
+      final rawBorrowed = member['borrowed_books'] as List? ?? [];
+      final updatedBorrowed = <Map<String, dynamic>>[];
+      for (final item in rawBorrowed) {
+        if (item is Map) {
+          final borrowMap = Map<String, dynamic>.from(item);
+          final due = checkBorrowDueStatus(borrowMap, now: currentTime);
+          if (due['isOverdue'] == true && (due['fineAmount'] as int) > 0) {
+            paidItems.add('Denda "${borrowMap['judul']}"');
+            if (!returnOverdueBooks) {
+              // Perpanjang tenggat 2 menit dari waktu pelunasan jika buku belum dikembalikan.
+              borrowMap['due_at'] = currentTime
+                  .add(const Duration(seconds: borrowDueSeconds))
+                  .toIso8601String();
+              updatedBorrowed.add(borrowMap);
+            }
+          } else {
+            updatedBorrowed.add(borrowMap);
+          }
+        }
+      }
+      member['borrowed_books'] = updatedBorrowed;
+    }
+
+    final totalPaid = paidSubscription + paidFines;
+    if (totalPaid > 0) {
+      _membersList[memberIndex] = member;
+      _paymentHistoryList.insert(0, {
+        'id': _generateId('pay'),
+        'member_id': member['id'],
+        'nama': member['nama'] ?? '-',
+        'npm': member['npm'] ?? '-',
+        'prodi': member['prodi'] ?? '-',
+        'method': method,
+        'amount': totalPaid,
+        'subscription_paid': paidSubscription,
+        'fine_paid': paidFines,
+        'items': paidItems,
+        'paid_at': currentTime.toIso8601String(),
+      });
+      if (!_paymentHistoryController.isClosed) {
+        _paymentHistoryController.add(List.from(_paymentHistoryList));
+      }
+      _emitMembers();
+      _updateStats(now: currentTime);
+    }
+
+    return {
+      'error': null,
+      'paidAmount': totalPaid,
+      'subscriptionPaid': paidSubscription,
+      'finePaid': paidFines,
+      'items': paidItems,
+    };
+  }
+
+  static final _booksController =
+      StreamController<List<Map<String, dynamic>>>.broadcast();
+  static final List<Map<String, dynamic>> _booksList = [];
+
   static Stream<List<JsonMap>> getBooks() {
     _ensurePolling();
     Future.microtask(() {

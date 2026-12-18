@@ -7,7 +7,7 @@ import 'member_list_screen.dart';
 import 'edit_member_screen.dart';
 import 'book_list_screen.dart';
 import 'subscription_screen.dart';
-import '../../main.dart';
+import '../kiosk/face_scan_screen.dart';
 
 typedef JsonMap = Map<String, dynamic>;
 
@@ -20,10 +20,28 @@ class AdminHomeScreen extends StatefulWidget {
 
 class _AdminHomeScreenState extends State<AdminHomeScreen> {
   int _currentIndex = 0;
+  late final PageController _pageController;
+
+  @override
+  void initState() {
+    super.initState();
+    _pageController = PageController(initialPage: _currentIndex);
+  }
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
 
   void _switchTab(int index) {
     if (_currentIndex != index) {
       setState(() => _currentIndex = index);
+      _pageController.animateToPage(
+        index,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+      );
     }
   }
 
@@ -38,8 +56,14 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
 
     return Scaffold(
       backgroundColor: const Color(0xFFF7F8FA),
-      body: VisuraDirectionalSwitcher(
-        currentIndex: _currentIndex,
+      body: PageView(
+        controller: _pageController,
+        physics: const BouncingScrollPhysics(),
+        onPageChanged: (index) {
+          if (_currentIndex != index) {
+            setState(() => _currentIndex = index);
+          }
+        },
         children: pages,
       ),
       bottomNavigationBar: VisuraSlidingNavBar(
@@ -350,46 +374,21 @@ class _DashboardTabState extends State<DashboardTab> {
                               ),
                             ),
                           ),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              ValueListenableBuilder<bool>(
-                                valueListenable:
-                                    DatabaseService.isServerConnected,
-                                builder: (context, isConnected, _) {
-                                  return IconButton(
-                                    tooltip: 'Pengaturan Server',
-                                    icon: Icon(
-                                      isConnected
-                                          ? Icons.cloud_done_rounded
-                                          : Icons.cloud_off_rounded,
-                                      color: isConnected
-                                          ? const Color(0xFF80CBC4)
-                                          : const Color(0xFFFF8A80),
-                                      size: 24,
-                                    ),
-                                    onPressed: () =>
-                                        showServerSettingsDialog(this.context),
-                                  );
-                                },
-                              ),
-                              VisuraSpinIconButton(
-                                icon: Icons.swap_horiz_rounded,
-                                color: Colors.white,
-                                size: 28,
-                                tooltip: 'Ganti Perangkat',
-                                onPressed: () {
-                                  Navigator.pushAndRemoveUntil(
-                                    context,
-                                    VisuraRoute(
-                                      page: const DeviceModeScreen(),
-                                      type: VisuraTransitionType.fadeScale,
-                                    ),
-                                    (route) => false,
-                                  );
-                                },
-                              ),
-                            ],
+                          VisuraSpinIconButton(
+                            icon: Icons.swap_horiz_rounded,
+                            color: Colors.white,
+                            size: 28,
+                            tooltip: 'Ganti Perangkat',
+                            onPressed: () {
+                              Navigator.pushAndRemoveUntil(
+                                context,
+                                VisuraRoute(
+                                  page: const FaceScanScreen(),
+                                  type: VisuraTransitionType.fadeScale,
+                                ),
+                                (route) => false,
+                              );
+                            },
                           ),
                         ],
                       ),
