@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -18,7 +21,8 @@ class BookDetailScreen extends StatefulWidget {
 class _BookDetailScreenState extends State<BookDetailScreen> {
   late Map<String, dynamic> _currentBook;
   final TextEditingController _searchMemberController = TextEditingController();
-  Map<String, dynamic>? _selectedMember;
+  String? _selectedMemberId;
+  Timer? _dueTicker;
 
   static const List<String> _daftarKategori = [
     '-',
@@ -49,10 +53,14 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
   void initState() {
     super.initState();
     _currentBook = Map<String, dynamic>.from(widget.book);
+    _dueTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
   }
 
   @override
   void dispose() {
+    _dueTicker?.cancel();
     _searchMemberController.dispose();
     super.dispose();
   }
@@ -105,10 +113,9 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
     );
   }
 
-  Future<void> _handleBorrow() async {
-    if (_selectedMember == null) return;
+  Future<void> _handleBorrow(Map<String, dynamic> member) async {
     final err = await DatabaseService.borrowBookToMember(
-      _selectedMember!['id'],
+      member['id']?.toString() ?? '',
       _currentBook,
     );
     if (!mounted) return;
@@ -122,33 +129,44 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
     } else {
       AppNotification.show(
         context,
-        'Buku berhasil dipinjamkan ke ${_selectedMember!['nama']}!',
+        'Buku berhasil dipinjamkan ke ${member['nama']}! (Tenggat: 2 menit)',
       );
       setState(() {});
     }
   }
 
-  Future<void> _handleReturn() async {
-    if (_selectedMember == null) return;
-    final err = await DatabaseService.returnBookFromMember(
-      _selectedMember!['id'],
-      _currentBook['kode'],
+  Future<void> _handleReturn(Map<String, dynamic> member) async {
+    final result = await DatabaseService.returnBook(
+      member['id']?.toString() ?? '',
+      _currentBook['kode']?.toString() ?? '',
     );
     if (!mounted) return;
 
+    final err = result['error'] as String?;
     if (err != null) {
       AppNotification.show(
         context,
         err,
         backgroundColor: const Color(0xFFC02227),
       );
+      return;
+    }
+
+    final fineAmount = result['fineAmount'] as int? ?? 0;
+    if (fineAmount > 0) {
+      AppNotification.show(
+        context,
+        'Buku dikembalikan terlambat! Denda Rp ${DatabaseService.formatRupiah(fineAmount)} tercatat di menu Pembayaran.',
+        backgroundColor: const Color(0xFFC02227),
+        duration: const Duration(seconds: 4),
+      );
     } else {
       AppNotification.show(
         context,
-        'Buku berhasil dikembalikan oleh ${_selectedMember!['nama']}!',
+        'Buku berhasil dikembalikan oleh ${member['nama']}!',
       );
-      setState(() {});
     }
+    setState(() {});
   }
 
   void _openEditDialog() {
@@ -176,10 +194,10 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
     showVisuraDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (context, setModalState) {
+        builder: (modalContext, setModalState) {
           void pickCoverOption() {
             showModalBottomSheet(
-              context: context,
+              context: modalContext,
               shape: const RoundedRectangleBorder(
                 borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
               ),
@@ -195,13 +213,13 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                       onTap: () async {
                         Navigator.pop(bCtx);
                         final photoPath = await Navigator.push<String>(
-                          context,
+                          modalContext,
                           VisuraRoute(
                             page: const CameraCaptureScreen(),
                             type: VisuraTransitionType.slideUp,
                           ),
                         );
-                        if (photoPath != null) {
+                        if (photoPath != null && modalContext.mounted) {
                           setModalState(() => editCover = photoPath);
                         }
                       },
@@ -216,7 +234,7 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                         Navigator.pop(bCtx);
                         final picked = await ImagePicker()
                             .pickImage(source: ImageSource.gallery);
-                        if (picked != null) {
+                        if (picked != null && modalContext.mounted) {
                           setModalState(() => editCover = picked.path);
                         }
                       },
@@ -304,7 +322,7 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                     decoration: const InputDecoration(labelText: 'Penulis'),
                   ),
                   DropdownButtonFormField<String>(
-                    value: selectedKategori,
+                    initialValue: selectedKategori,
                     isExpanded: true,
                     decoration: const InputDecoration(labelText: 'Kategori'),
                     items: kategoriOptions.map((String kat) {
@@ -324,7 +342,7 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                     },
                   ),
                   DropdownButtonFormField<String>(
-                    value: selectedTahun,
+                    initialValue: selectedTahun,
                     isExpanded: true,
                     decoration:
                         const InputDecoration(labelText: 'Tahun Terbit'),
@@ -370,26 +388,13 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                     'deskripsi': deskripsiCtrl.text.trim(),
                     'cover': editCover,
                   };
-                  try {
-                    await DatabaseService.updateBook(
-                      _currentBook['id'],
-                      updated,
-                    );
-                    if (!mounted) return;
-                    setState(() => _currentBook.addAll(updated));
-                    if (ctx.mounted) Navigator.pop(ctx);
-                    AppNotification.show(
-                      this.context,
-                      'Buku berhasil diperbarui!',
-                    );
-                  } catch (e) {
-                    if (!mounted) return;
-                    AppNotification.show(
-                      this.context,
-                      e.toString().replaceAll('Exception: ', ''),
-                      backgroundColor: const Color(0xFFC02227),
-                    );
+                  await DatabaseService.updateBook(_currentBook['id'], updated);
+                  if (!mounted) return;
+                  setState(() => _currentBook.addAll(updated));
+                  if (ctx.mounted) {
+                    Navigator.pop(ctx);
                   }
+                  AppNotification.show(context, 'Buku berhasil diperbarui!');
                 },
                 child: const Text(
                   'Simpan',
@@ -455,11 +460,158 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
     }
   }
 
+  Widget _buildEligibilityBanner({
+    required Map<String, dynamic> member,
+    required bool isLunas,
+    required bool isBorrowed,
+    required Map<String, dynamic>? activeBorrowDue,
+    required int unpaidFinesTotal,
+  }) {
+    if (isBorrowed && activeBorrowDue != null) {
+      final bool isOverdue = activeBorrowDue['isOverdue'] == true;
+      final int fineAmount = activeBorrowDue['fineAmount'] as int? ?? 0;
+      return Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(top: 12),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: isOverdue
+              ? const Color(0xFFFDE8E8)
+              : const Color(0xFFEAF5F2),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: isOverdue
+                ? const Color(0xFFC02227).withValues(alpha: 0.4)
+                : const Color(0xFF145E53).withValues(alpha: 0.35),
+          ),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              isOverdue
+                  ? Icons.warning_amber_rounded
+                  : Icons.menu_book_rounded,
+              color: isOverdue
+                  ? const Color(0xFFC02227)
+                  : const Color(0xFF145E53),
+              size: 20,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                isOverdue
+                    ? 'Peminjaman oleh ${member['nama']} telah melewati masa tenggat 2 menit. Denda aktif: Rp ${DatabaseService.formatRupiah(fineAmount)} (muncul di menu Pembayaran).'
+                    : '${member['nama']} sedang meminjam buku ini (${activeBorrowDue['text']}).',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: isOverdue
+                      ? const Color(0xFFC02227)
+                      : const Color(0xFF145E53),
+                  height: 1.35,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (!isLunas) {
+      return Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(top: 12),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFDE8E8),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: const Color(0xFFC02227).withValues(alpha: 0.45),
+          ),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(
+              Icons.lock_outline_rounded,
+              color: Color(0xFFC02227),
+              size: 20,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'Tidak dapat meminjam buku: ${member['nama']} belum membayar iuran perpustakaan. Lunasi iuran di menu Pembayaran terlebih dahulu.',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFFC02227),
+                  height: 1.35,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEAF5F2),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: const Color(0xFF145E53).withValues(alpha: 0.35),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            Icons.check_circle_outline_rounded,
+            color: Color(0xFF145E53),
+            size: 20,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${member['nama']} terdaftar & iuran lunas. Siap meminjam (tenggat 2 menit).',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF145E53),
+                    height: 1.35,
+                  ),
+                ),
+                if (unpaidFinesTotal > 0) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'Catatan: Terdapat tunggakan denda Rp ${DatabaseService.formatRupiah(unpaidFinesTotal)} di menu Pembayaran.',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFFB45309),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final cover = _currentBook['cover']?.toString() ?? '';
-    final heroTag =
-        'book_cover_${_currentBook['id'] ?? _currentBook['kode'] ?? ''}';
+    final bookKode = _currentBook['kode']?.toString() ?? '';
+    final heroTag = 'book_cover_${_currentBook['id'] ?? bookKode}';
 
     return Scaffold(
       backgroundColor: const Color(0xFF0F364E),
@@ -621,48 +773,63 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                         ),
                         const SizedBox(height: 22),
 
-                        StreamBuilder<List>(
+                        StreamBuilder<List<Map<String, dynamic>>>(
                           stream: DatabaseService.getMembers(),
-                          builder: (context, memberSnap) {
-                            final members = memberSnap.data ?? [];
+                          builder: (context, snapshot) {
+                            final members = snapshot.data ?? [];
                             final borrowers =
-                                DatabaseService.getBorrowersOfBook(
-                              _currentBook['kode'],
-                            );
+                                DatabaseService.getBorrowersOfBook(bookKode);
 
-                            Map<String, dynamic>? activeSelected =
-                                _selectedMember;
-                            if (_selectedMember != null) {
+                            Map<String, dynamic>? selectedMember;
+                            if (_selectedMemberId != null) {
                               for (final m in members) {
-                                if (m is Map &&
-                                    m['id'] == _selectedMember!['id']) {
-                                  activeSelected = Map<String, dynamic>.from(m);
+                                if (m['id']?.toString() == _selectedMemberId) {
+                                  selectedMember = m;
                                   break;
                                 }
                               }
                             }
 
                             bool isCurrentBookBorrowedBySelected = false;
-                            if (activeSelected != null) {
+                            Map<String, dynamic>? activeBorrowDue;
+                            bool isSelectedMemberLunas = false;
+                            int selectedUnpaidFinesTotal = 0;
+
+                            if (selectedMember != null) {
+                              isSelectedMemberLunas =
+                                  DatabaseService.isMemberSubscriptionPaid(
+                                      selectedMember);
+                              selectedUnpaidFinesTotal =
+                                  DatabaseService.getMemberBillingSummary(
+                                          selectedMember)['totalFineAmount']
+                                      as int;
+
                               final raw =
-                                  activeSelected['borrowed_books'] as List? ??
+                                  selectedMember['borrowed_books'] as List? ??
                                       [];
-                              isCurrentBookBorrowedBySelected = raw.any(
-                                (b) => b['kode'] == _currentBook['kode'],
-                              );
+                              for (final item in raw) {
+                                if (item is Map &&
+                                    item['kode']?.toString() == bookKode) {
+                                  isCurrentBookBorrowedBySelected = true;
+                                  activeBorrowDue =
+                                      DatabaseService.checkBorrowDueStatus(
+                                    Map<String, dynamic>.from(item),
+                                  );
+                                  break;
+                                }
+                              }
                             }
 
                             final q = _searchMemberController.text
                                 .trim()
                                 .toLowerCase();
-                            final filtered = members
-                                .where((m) =>
-                                    m['nama']
-                                        .toString()
-                                        .toLowerCase()
-                                        .contains(q) ||
-                                    m['npm'].toString().contains(q))
-                                .toList();
+                            final filtered = members.where((m) {
+                              final nama =
+                                  m['nama']?.toString().toLowerCase() ?? '';
+                              final npm =
+                                  m['npm']?.toString().toLowerCase() ?? '';
+                              return nama.contains(q) || npm.contains(q);
+                            }).toList();
 
                             return Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -689,7 +856,9 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                                           border: Border.all(
                                               color: const Color(0xFFE2E4E8)),
                                         ),
-                                        child: AnimatedSwitcher(
+                                        child: Material(
+                                          type: MaterialType.transparency,
+                                          child: AnimatedSwitcher(
                                           duration:
                                               const Duration(milliseconds: 240),
                                           child: borrowers.isEmpty
@@ -717,7 +886,22 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                                                       const Divider(height: 1),
                                                   itemBuilder: (ctx, i) {
                                                     final b = borrowers[i];
+                                                    final bool isOverdue =
+                                                        b['isOverdue'] == true;
+                                                    final int fineAmount =
+                                                        b['fineAmount']
+                                                                as int? ??
+                                                            0;
                                                     return ListTile(
+                                                      onTap: () {
+                                                        final id = b['member_id']
+                                                            ?.toString();
+                                                        if (id != null) {
+                                                          setState(() =>
+                                                              _selectedMemberId =
+                                                                  id);
+                                                        }
+                                                      },
                                                       leading:
                                                           const CircleAvatar(
                                                         backgroundColor:
@@ -729,17 +913,41 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                                                         ),
                                                       ),
                                                       title: Text(
-                                                        b['nama'] ?? '-',
+                                                        b['nama']?.toString() ??
+                                                            '-',
                                                         style: const TextStyle(
                                                           fontWeight:
                                                               FontWeight.bold,
                                                           fontSize: 13,
                                                         ),
                                                       ),
-                                                      subtitle: Text(
-                                                        'NPM: ${b['npm']} • ${b['prodi']}',
-                                                        style: const TextStyle(
-                                                            fontSize: 11),
+                                                      subtitle: Column(
+                                                        crossAxisAlignment:
+                                                            CrossAxisAlignment
+                                                                .start,
+                                                        children: [
+                                                          Text(
+                                                            'NPM: ${b['npm']} • ${b['prodi']}',
+                                                            style:
+                                                                const TextStyle(
+                                                                    fontSize:
+                                                                        11),
+                                                          ),
+                                                          if (isOverdue &&
+                                                              fineAmount > 0)
+                                                            Text(
+                                                              'Denda: Rp ${DatabaseService.formatRupiah(fineAmount)}',
+                                                              style:
+                                                                  const TextStyle(
+                                                                fontSize: 11,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .bold,
+                                                                color: Color(
+                                                                    0xFFC02227),
+                                                              ),
+                                                            ),
+                                                        ],
                                                       ),
                                                       trailing: Container(
                                                         padding:
@@ -750,7 +958,7 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                                                         ),
                                                         decoration:
                                                             BoxDecoration(
-                                                          color: b['isOverdue']
+                                                          color: isOverdue
                                                               ? const Color(
                                                                   0xFFFDE8E8)
                                                               : const Color(
@@ -760,10 +968,11 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                                                                   .circular(12),
                                                         ),
                                                         child: Text(
-                                                          b['status_tenggat'],
+                                                          b['status_tenggat']
+                                                                  ?.toString() ??
+                                                              '-',
                                                           style: TextStyle(
-                                                            color: b[
-                                                                    'isOverdue']
+                                                            color: isOverdue
                                                                 ? const Color(
                                                                     0xFFC02227)
                                                                 : const Color(
@@ -777,12 +986,14 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                                                     );
                                                   },
                                                 ),
+                                          ),
                                         ),
                                       ),
                                     ],
                                   ),
                                 ),
                                 const SizedBox(height: 24),
+
                                 VisuraEntrance(
                                   delay: const Duration(milliseconds: 180),
                                   child: Container(
@@ -799,12 +1010,30 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
                                       children: [
+                                        const Text(
+                                          'Peminjaman & Pengembalian Buku',
+                                          style: TextStyle(
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.bold,
+                                            color: Colors.black87,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        const Text(
+                                          'Syarat pinjam: Mahasiswa terdaftar & iuran lunas • Tenggat: 2 menit',
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            color: Color(0xFF616161),
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 12),
                                         TextField(
                                           controller: _searchMemberController,
                                           onChanged: (val) => setState(() {}),
                                           decoration: const InputDecoration(
                                             hintText:
-                                                'Cari Mahasiswa peminjam...',
+                                                'Cari Nama / NPM Mahasiswa...',
                                             prefixIcon: Icon(Icons.search),
                                             border: OutlineInputBorder(
                                               borderRadius: BorderRadius.all(
@@ -814,98 +1043,236 @@ class _BookDetailScreenState extends State<BookDetailScreen> {
                                           ),
                                         ),
                                         const SizedBox(height: 10),
-                                        Container(
-                                          constraints: const BoxConstraints(
-                                              maxHeight: 120),
-                                          child: ListView.builder(
-                                            shrinkWrap: true,
-                                            itemCount: filtered.length,
-                                            itemBuilder: (ctx, i) {
-                                              final m = filtered[i];
-                                              final isSel =
-                                                  activeSelected?['id'] ==
-                                                      m['id'];
-                                              return AnimatedContainer(
-                                                duration: const Duration(
-                                                    milliseconds: 180),
-                                                decoration: BoxDecoration(
-                                                  color: isSel
-                                                      ? const Color(0xFFEAF5F2)
-                                                      : Colors.transparent,
-                                                  borderRadius:
-                                                      BorderRadius.circular(10),
+                                        if (members.isEmpty)
+                                          const Padding(
+                                            padding: EdgeInsets.symmetric(
+                                                vertical: 14),
+                                            child: Center(
+                                              child: Text(
+                                                'Belum ada mahasiswa yang terdaftar.\nSilakan daftarkan mahasiswa di menu Anggota terlebih dahulu.',
+                                                textAlign: TextAlign.center,
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  color: Colors.grey,
+                                                  height: 1.4,
                                                 ),
-                                                child: ListTile(
-                                                  dense: true,
-                                                  selected: isSel,
-                                                  title: Text(
-                                                    m['nama'],
-                                                    style: const TextStyle(
-                                                      fontWeight:
-                                                          FontWeight.bold,
+                                              ),
+                                            ),
+                                          )
+                                        else if (filtered.isEmpty)
+                                          const Padding(
+                                            padding: EdgeInsets.symmetric(
+                                                vertical: 14),
+                                            child: Center(
+                                              child: Text(
+                                                'Mahasiswa belum terdaftar sebagai anggota perpustakaan.',
+                                                textAlign: TextAlign.center,
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  color: Color(0xFFC02227),
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                            ),
+                                          )
+                                        else
+                                          Container(
+                                            constraints: const BoxConstraints(
+                                                maxHeight: 170),
+                                            child: ListView.builder(
+                                              shrinkWrap: true,
+                                              itemCount: filtered.length,
+                                              itemBuilder: (ctx, i) {
+                                                final m = filtered[i];
+                                                final memberId =
+                                                    m['id']?.toString();
+                                                final isSel =
+                                                    _selectedMemberId ==
+                                                        memberId;
+                                                final bool mLunas =
+                                                    DatabaseService
+                                                        .isMemberSubscriptionPaid(
+                                                            m);
+                                                final mBorrowed = (m[
+                                                            'borrowed_books']
+                                                        as List? ??
+                                                    [])
+                                                    .any((b) =>
+                                                        b is Map &&
+                                                        b['kode']?.toString() ==
+                                                            bookKode);
+
+                                                return AnimatedContainer(
+                                                  duration: const Duration(
+                                                      milliseconds: 180),
+                                                  margin: const EdgeInsets.only(
+                                                      bottom: 4),
+                                                  decoration: BoxDecoration(
+                                                    color: isSel
+                                                        ? const Color(
+                                                            0xFFEAF5F2)
+                                                        : Colors.transparent,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            10),
+                                                  ),
+                                                  child: Material(
+                                                    type: MaterialType
+                                                        .transparency,
+                                                    child: ListTile(
+                                                      dense: true,
+                                                      selected: isSel,
+                                                      title: Text(
+                                                        m['nama']?.toString() ??
+                                                            '-',
+                                                        style: const TextStyle(
+                                                          fontWeight:
+                                                              FontWeight.bold,
+                                                        ),
+                                                      ),
+                                                      subtitle: Text(
+                                                        'NPM: ${m['npm'] ?? '-'} • ${m['prodi'] ?? '-'}',
+                                                        style: const TextStyle(
+                                                            fontSize: 11),
+                                                      ),
+                                                      trailing: Container(
+                                                        padding: const EdgeInsets
+                                                            .symmetric(
+                                                          horizontal: 8,
+                                                          vertical: 4,
+                                                        ),
+                                                        decoration: BoxDecoration(
+                                                          color: mBorrowed
+                                                              ? const Color(
+                                                                  0xFFE8F0FE)
+                                                              : (mLunas
+                                                                  ? const Color(
+                                                                      0xFFE6F4EA)
+                                                                  : const Color(
+                                                                      0xFFFDE8E8)),
+                                                          borderRadius:
+                                                              BorderRadius
+                                                                  .circular(8),
+                                                        ),
+                                                        child: Text(
+                                                          mBorrowed
+                                                              ? 'Meminjam'
+                                                              : (mLunas
+                                                                  ? 'Iuran Lunas'
+                                                                  : 'Belum Iuran'),
+                                                          style: TextStyle(
+                                                            fontSize: 10.5,
+                                                            fontWeight:
+                                                                FontWeight.bold,
+                                                            color: mBorrowed
+                                                                ? const Color(
+                                                                    0xFF1A73E8)
+                                                                : (mLunas
+                                                                    ? const Color(
+                                                                        0xFF145E53)
+                                                                    : const Color(
+                                                                        0xFFC02227)),
+                                                          ),
+                                                        ),
+                                                      ),
+                                                      onTap: () => setState(
+                                                        () => _selectedMemberId =
+                                                            memberId,
+                                                      ),
                                                     ),
                                                   ),
-                                                  subtitle: Text(m['npm']),
-                                                  onTap: () => setState(
-                                                    () => _selectedMember =
-                                                        Map<String, dynamic>.from(
-                                                            m),
-                                                  ),
-                                                ),
-                                              );
-                                            },
+                                                );
+                                              },
+                                            ),
                                           ),
-                                        ),
                                         AnimatedSize(
                                           duration:
                                               const Duration(milliseconds: 240),
                                           curve: Curves.easeOutCubic,
-                                          child: activeSelected != null
-                                              ? Padding(
-                                                  padding:
-                                                      const EdgeInsets.only(
-                                                          top: 12),
-                                                  child: Row(
-                                                    children: [
-                                                      Expanded(
-                                                        child: VisuraPressScale(
-                                                          child: ElevatedButton(
-                                                            style:
-                                                                ElevatedButton
+                                          child: selectedMember != null
+                                              ? Column(
+                                                  children: [
+                                                    _buildEligibilityBanner(
+                                                      member: selectedMember,
+                                                      isLunas:
+                                                          isSelectedMemberLunas,
+                                                      isBorrowed:
+                                                          isCurrentBookBorrowedBySelected,
+                                                      activeBorrowDue:
+                                                          activeBorrowDue,
+                                                      unpaidFinesTotal:
+                                                          selectedUnpaidFinesTotal,
+                                                    ),
+                                                    Padding(
+                                                      padding:
+                                                          const EdgeInsets.only(
+                                                              top: 12),
+                                                      child: Row(
+                                                        children: [
+                                                          Expanded(
+                                                            child:
+                                                                VisuraPressScale(
+                                                              child:
+                                                                  ElevatedButton.icon(
+                                                                style: ElevatedButton
                                                                     .styleFrom(
-                                                              backgroundColor:
-                                                                  const Color(
-                                                                      0xFF145E53),
-                                                            ),
-                                                            onPressed:
-                                                                !isCurrentBookBorrowedBySelected
-                                                                    ? _handleBorrow
-                                                                    : null,
-                                                            child: const Text(
-                                                              'Pinjamkan',
-                                                              style: TextStyle(
-                                                                color: Colors
-                                                                    .white,
+                                                                  backgroundColor: isCurrentBookBorrowedBySelected
+                                                                      ? Colors
+                                                                          .grey
+                                                                          .shade300
+                                                                      : (isSelectedMemberLunas
+                                                                          ? const Color(0xFF145E53)
+                                                                          : const Color(0xFF9E9E9E)),
+                                                                ),
+                                                                icon: Icon(
+                                                                  isSelectedMemberLunas ||
+                                                                          isCurrentBookBorrowedBySelected
+                                                                      ? Icons
+                                                                          .menu_book_rounded
+                                                                      : Icons
+                                                                          .lock_outline_rounded,
+                                                                  color: Colors
+                                                                      .white,
+                                                                  size: 17,
+                                                                ),
+                                                                onPressed:
+                                                                    !isCurrentBookBorrowedBySelected
+                                                                        ? () =>
+                                                                            _handleBorrow(selectedMember!)
+                                                                        : null,
+                                                                label:
+                                                                    const Text(
+                                                                  'Pinjamkan',
+                                                                  style:
+                                                                      TextStyle(
+                                                                    color: Colors
+                                                                        .white,
+                                                                  ),
+                                                                ),
                                                               ),
                                                             ),
                                                           ),
-                                                        ),
-                                                      ),
-                                                      const SizedBox(width: 10),
-                                                      Expanded(
-                                                        child: VisuraPressScale(
-                                                          child: OutlinedButton(
-                                                            onPressed:
-                                                                isCurrentBookBorrowedBySelected
-                                                                    ? _handleReturn
-                                                                    : null,
-                                                            child: const Text(
-                                                                'Kembalikan'),
+                                                          const SizedBox(
+                                                              width: 10),
+                                                          Expanded(
+                                                            child:
+                                                                VisuraPressScale(
+                                                              child:
+                                                                  OutlinedButton(
+                                                                onPressed:
+                                                                    isCurrentBookBorrowedBySelected
+                                                                        ? () =>
+                                                                            _handleReturn(selectedMember!)
+                                                                        : null,
+                                                                child: const Text(
+                                                                    'Kembalikan'),
+                                                              ),
+                                                            ),
                                                           ),
-                                                        ),
+                                                        ],
                                                       ),
-                                                    ],
-                                                  ),
+                                                    ),
+                                                  ],
                                                 )
                                               : const SizedBox.shrink(),
                                         ),

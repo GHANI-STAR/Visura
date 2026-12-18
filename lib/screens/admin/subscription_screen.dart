@@ -1,7 +1,8 @@
+import 'dart:async';
+import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:visura/core/widgets/visura_animations.dart';
 import '../../core/database/firebase_service.dart';
 import '../../core/utils/image_helper.dart';
 
@@ -19,8 +20,10 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
   String _searchQuery = '';
   String _selectedFakultas = 'Semua';
   String _selectedProdi = 'Semua';
+  String _billingFilter = 'Semua';
   String? _customQrisImagePath;
   int _refreshSeed = 0;
+  Timer? _dueTicker;
 
   static const Map<String, List<String>> _fakultasProdiMap = {
     'Fakultas Sains & Teknologi': [
@@ -52,7 +55,16 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
   };
 
   @override
+  void initState() {
+    super.initState();
+    _dueTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
   void dispose() {
+    _dueTicker?.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -62,6 +74,27 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     if (mounted) {
       setState(() => _refreshSeed++);
     }
+  }
+
+  bool _matchesMemberFilter(Map<String, dynamic> member) {
+    final nama = member['nama']?.toString().toLowerCase() ?? '';
+    final npm = member['npm']?.toString().toLowerCase() ?? '';
+    final prodiRaw = member['prodi']?.toString() ?? '';
+    final prodiLower = prodiRaw.toLowerCase();
+    final q = _searchQuery.toLowerCase();
+
+    final matchesQuery = nama.contains(q) || npm.contains(q);
+
+    bool matchesFakultas = true;
+    if (_selectedFakultas != 'Semua') {
+      final prodiList = _fakultasProdiMap[_selectedFakultas] ?? [];
+      matchesFakultas = prodiList.any((p) => p.toLowerCase() == prodiLower);
+    }
+
+    final matchesProdi = _selectedProdi == 'Semua' ||
+        prodiLower == _selectedProdi.toLowerCase();
+
+    return matchesQuery && matchesFakultas && matchesProdi;
   }
 
   Future<void> _pickOrEditQrisImage({StateSetter? dialogSetState}) async {
@@ -115,7 +148,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                     ),
                     const SizedBox(height: 6),
                     const Text(
-                      'Upload atau ganti barcode QRIS resmi perpustakaan untuk pembayaran iuran.',
+                      'Upload atau ganti barcode QRIS resmi perpustakaan untuk pembayaran iuran & denda.',
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 12, color: Colors.grey),
                     ),
@@ -482,7 +515,18 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
   }
 
   void _showPaymentDetailModal(Map<String, dynamic> member) {
-    final tagihan = member['tagihan'] ?? '2.000,00';
+    final initialSummary = DatabaseService.getMemberBillingSummary(member);
+    final bool hasSub = initialSummary['hasUnpaidSubscription'] == true;
+    final int subAmount = initialSummary['subscriptionAmount'] as int? ?? 0;
+    final int fineAmount = initialSummary['totalFineAmount'] as int? ?? 0;
+    final List<Map<String, dynamic>> allFines =
+        List<Map<String, dynamic>>.from(initialSummary['allFines'] as List);
+    final List<Map<String, dynamic>> activeFines =
+        List<Map<String, dynamic>>.from(initialSummary['activeFines'] as List);
+
+    bool paySubscription = hasSub;
+    bool payBookFines = fineAmount > 0;
+    bool returnOverdueBooks = false;
     final foto = member['foto']?.toString() ?? '';
 
     showModalBottomSheet(
@@ -490,233 +534,442 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (bCtx) {
-        return Container(
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-          ),
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
-          child: SafeArea(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: Container(
-                    width: 42,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFD6DBE2),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                const Text(
-                  'Rincian Pembayaran Iuran',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.black87,
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF7F8FA),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: const Color(0xFFE2E4E8)),
-                  ),
-                  child: Row(
+        return StatefulBuilder(
+          builder: (modalContext, setModalState) {
+            final int totalToPay =
+                (paySubscription ? subAmount : 0) +
+                (payBookFines ? fineAmount : 0);
+            final bool canPay = totalToPay > 0;
+
+            return Container(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(context).size.height * 0.88,
+              ),
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+              ),
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+              child: SafeArea(
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Builder(
-                        builder: (context) {
-                          final imgProvider = ImageHelper.imageProvider(foto);
-                          return CircleAvatar(
-                            radius: 24,
-                            backgroundColor: const Color(0xFFDCE8F5),
-                            backgroundImage: imgProvider,
-                            child: imgProvider == null
-                                ? const Icon(Icons.person,
-                                    color: Color(0xFF1B4965))
-                                : null,
-                          );
-                        },
+                      Center(
+                        child: Container(
+                          width: 42,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFD6DBE2),
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                      const SizedBox(height: 16),
+                      const Text(
+                        'Rincian Pembayaran',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.black87,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF7F8FA),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: const Color(0xFFE2E4E8)),
+                        ),
+                        child: Row(
                           children: [
-                            Text(
-                              member['nama'] ?? '-',
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.bold, fontSize: 14),
+                            CircleAvatar(
+                              radius: 24,
+                              backgroundColor: const Color(0xFFDCE8F5),
+                              backgroundImage: foto.isNotEmpty
+                                  ? (foto.startsWith('http')
+                                      ? NetworkImage(foto)
+                                      : (kIsWeb
+                                          ? NetworkImage(foto)
+                                          : FileImage(File(foto))
+                                              as ImageProvider))
+                                  : null,
+                              child: foto.isEmpty
+                                  ? const Icon(Icons.person,
+                                      color: Color(0xFF1B4965))
+                                  : null,
                             ),
-                            Text(
-                              'NPM: ${member['npm'] ?? '-'} • ${member['prodi'] ?? 'Informatika'}',
-                              style: const TextStyle(
-                                  fontSize: 12, color: Color(0xFF757575)),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    member['nama'] ?? '-',
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 14),
+                                  ),
+                                  Text(
+                                    'NPM: ${member['npm'] ?? '-'} • ${member['prodi'] ?? '-'}',
+                                    style: const TextStyle(
+                                        fontSize: 12, color: Color(0xFF757575)),
+                                  ),
+                                ],
+                              ),
                             ),
                           ],
                         ),
                       ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFEAF5F2),
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
+                      const SizedBox(height: 14),
+
+                      // Rincian Item Tagihan
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFDFEFE),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: const Color(0xFFE2E4E8)),
+                        ),
+                        child: Material(
+                          type: MaterialType.transparency,
+                          child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Item Tagihan',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.black87,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            if (hasSub)
+                              CheckboxListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                activeColor: const Color(0xFF145E53),
+                                value: paySubscription,
+                                onChanged: fineAmount > 0
+                                    ? (v) => setModalState(
+                                        () => paySubscription = v ?? true)
+                                    : null,
+                                title: const Text(
+                                  'Iuran Perpustakaan Semester',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                secondary: Text(
+                                  'Rp ${DatabaseService.formatRupiah(subAmount)}',
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.bold,
+                                    color: Color(0xFF145E53),
+                                  ),
+                                ),
+                              ),
+                            if (allFines.isNotEmpty) ...[
+                              if (hasSub) const Divider(height: 12),
+                              CheckboxListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                activeColor: const Color(0xFFC02227),
+                                value: payBookFines,
+                                onChanged: hasSub
+                                    ? (v) => setModalState(
+                                        () => payBookFines = v ?? true)
+                                    : null,
+                                title: Text(
+                                  'Denda Keterlambatan (${allFines.length} buku)',
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                secondary: Text(
+                                  'Rp ${DatabaseService.formatRupiah(fineAmount)}',
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.bold,
+                                    color: Color(0xFFC02227),
+                                  ),
+                                ),
+                              ),
+                              ...allFines.map((fine) {
+                                final isActive =
+                                    fine['source'] == 'active_borrow';
+                                final amount = DatabaseService.parseRupiahAmount(
+                                    fine['amount']);
+                                return Padding(
+                                  padding: const EdgeInsets.only(
+                                      left: 12, right: 4, bottom: 6),
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      const Icon(
+                                        Icons.menu_book_rounded,
+                                        size: 14,
+                                        color: Color(0xFFC02227),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Expanded(
+                                        child: Text(
+                                          '${fine['judul']} (${fine['late_text']} • ${isActive ? 'Belum dikembalikan' : 'Sudah dikembalikan'})',
+                                          style: const TextStyle(
+                                            fontSize: 11.5,
+                                            color: Color(0xFF555555),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        'Rp ${DatabaseService.formatRupiah(amount)}',
+                                        style: const TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFFC02227),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              }),
+                            ],
+                          ],
+                        ),
+                        ),
+                      ),
+
+                      if (activeFines.isNotEmpty && payBookFines) ...[
+                        const SizedBox(height: 10),
+                        Container(
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFF8E1),
+                            borderRadius: BorderRadius.circular(14),
+                            border:
+                                Border.all(color: const Color(0xFFFFE082)),
+                          ),
+                          child: Material(
+                            type: MaterialType.transparency,
+                            child: SwitchListTile(
+                            dense: true,
+                            activeThumbColor: const Color(0xFF145E53),
+                            title: const Text(
+                              'Sekaligus kembalikan buku terlambat',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.black87,
+                              ),
+                            ),
+                            subtitle: const Text(
+                              'Jika nonaktif, denda dilunasi dan tenggat buku diperpanjang 2 menit.',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: Color(0xFF616161),
+                              ),
+                            ),
+                            value: returnOverdueBooks,
+                            onChanged: (val) =>
+                                setModalState(() => returnOverdueBooks = val),
+                          ),
+                          ),
+                        ),
+                      ],
+
+                      const SizedBox(height: 14),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEAF5F2),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text(
+                              'Total Pembayaran',
+                              style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF145E53)),
+                            ),
+                            Text(
+                              'Rp ${DatabaseService.formatRupiah(totalToPay)}',
+                              style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF145E53),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 20),
                       const Text(
-                        'Total Iuran Semester',
+                        'Pilih Metode Pembayaran',
                         style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFF145E53)),
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.black87),
                       ),
-                      Text(
-                        'Rp $tagihan',
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800,
-                          color: Color(0xFF145E53),
+                      const SizedBox(height: 12),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(16),
+                        onTap: canPay
+                            ? () {
+                                Navigator.pop(bCtx);
+                                _showQrisPaymentDialog(
+                                  member,
+                                  totalAmount: totalToPay,
+                                  paySubscriptionFee: paySubscription,
+                                  payBookFines: payBookFines,
+                                  returnOverdueBooks: returnOverdueBooks,
+                                );
+                              }
+                            : null,
+                        child: Opacity(
+                          opacity: canPay ? 1.0 : 0.45,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 12),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                  color: const Color(0xFF145E53), width: 1.2),
+                            ),
+                            child: Row(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFEAF5F2),
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: const Icon(
+                                      Icons.qr_code_scanner_rounded,
+                                      color: Color(0xFF145E53),
+                                      size: 24),
+                                ),
+                                const SizedBox(width: 14),
+                                const Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'QRIS (E-Wallet / M-Banking)',
+                                        style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 13.5),
+                                      ),
+                                      SizedBox(height: 2),
+                                      Text(
+                                        'Scan barcode instan GoPay, OVO, ShopeePay, BCA',
+                                        style: TextStyle(
+                                            fontSize: 11, color: Colors.grey),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const Icon(Icons.arrow_forward_ios_rounded,
+                                    size: 16, color: Colors.grey),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(16),
+                        onTap: canPay
+                            ? () async {
+                                Navigator.pop(bCtx);
+                                await _processPayment(
+                                  member,
+                                  'Tunai',
+                                  paySubscriptionFee: paySubscription,
+                                  payBookFines: payBookFines,
+                                  returnOverdueBooks: returnOverdueBooks,
+                                );
+                              }
+                            : null,
+                        child: Opacity(
+                          opacity: canPay ? 1.0 : 0.45,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 12),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                  color: const Color(0xFF145E53), width: 1.2),
+                            ),
+                            child: Row(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFEAF5F2),
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: const Icon(Icons.payments_rounded,
+                                      color: Color(0xFF145E53), size: 24),
+                                ),
+                                const SizedBox(width: 14),
+                                const Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Tunai / Cash',
+                                        style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 13.5),
+                                      ),
+                                      SizedBox(height: 2),
+                                      Text(
+                                        'Bayar langsung melalui kasir perpus',
+                                        style: TextStyle(
+                                            fontSize: 11, color: Colors.grey),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const Icon(Icons.arrow_forward_ios_rounded,
+                                    size: 16, color: Colors.grey),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 20),
-                const Text(
-                  'Pilih Metode Pembayaran',
-                  style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.black87),
-                ),
-                const SizedBox(height: 12),
-                InkWell(
-                  borderRadius: BorderRadius.circular(16),
-                  onTap: () {
-                    Navigator.pop(bCtx);
-                    _showQrisPaymentDialog(member);
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 16, vertical: 12),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                          color: const Color(0xFF145E53), width: 1.2),
-                    ),
-                    child: Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFEAF5F2),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: const Icon(Icons.qr_code_scanner_rounded,
-                              color: Color(0xFF145E53), size: 24),
-                        ),
-                        const SizedBox(width: 14),
-                        const Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'QRIS (E-Wallet / M-Banking)',
-                                style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 13.5),
-                              ),
-                              SizedBox(height: 2),
-                              Text(
-                                'Scan barcode instan GoPay, OVO, ShopeePay, BCA',
-                                style:
-                                    TextStyle(fontSize: 11, color: Colors.grey),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const Icon(Icons.arrow_forward_ios_rounded,
-                            size: 16, color: Colors.grey),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                InkWell(
-                  borderRadius: BorderRadius.circular(16),
-                  onTap: () async {
-                    Navigator.pop(bCtx);
-                    await _processPayment(member, 'Tunai');
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 16, vertical: 12),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                          color: const Color(0xFF145E53), width: 1.2),
-                    ),
-                    child: Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFEAF5F2),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: const Icon(Icons.payments_rounded,
-                              color: Color(0xFF145E53), size: 24),
-                        ),
-                        const SizedBox(width: 14),
-                        const Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Tunai / Cash',
-                                style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 13.5),
-                              ),
-                              SizedBox(height: 2),
-                              Text(
-                                'Bayar langsung melalui kasir perpus',
-                                style:
-                                    TextStyle(fontSize: 11, color: Colors.grey),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const Icon(Icons.arrow_forward_ios_rounded,
-                            size: 16, color: Colors.grey),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
+              ),
+            );
+          },
         );
       },
     );
   }
 
-  void _showQrisPaymentDialog(Map<String, dynamic> member) {
+  void _showQrisPaymentDialog(
+    Map<String, dynamic> member, {
+    required int totalAmount,
+    required bool paySubscriptionFee,
+    required bool payBookFines,
+    required bool returnOverdueBooks,
+  }) {
     showDialog(
       context: context,
       builder: (qCtx) => StatefulBuilder(
@@ -803,7 +1056,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                         ),
                       const SizedBox(height: 6),
                       Text(
-                        'Rp ${member['tagihan'] ?? '2.000,00'}',
+                        'Rp ${DatabaseService.formatRupiah(totalAmount)}',
                         style: const TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w800,
@@ -824,7 +1077,13 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                     ),
                     onPressed: () async {
                       Navigator.pop(qCtx);
-                      await _processPayment(member, 'QRIS');
+                      await _processPayment(
+                        member,
+                        'QRIS',
+                        paySubscriptionFee: paySubscriptionFee,
+                        payBookFines: payBookFines,
+                        returnOverdueBooks: returnOverdueBooks,
+                      );
                     },
                     child: const Text(
                       'Konfirmasi Pembayaran',
@@ -842,23 +1101,361 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
   }
 
   Future<void> _processPayment(
-      Map<String, dynamic> member, String method) async {
-    try {
-      await DatabaseService.paySubscription(member['id'], method);
-      if (!mounted) return;
+    Map<String, dynamic> member,
+    String method, {
+    required bool paySubscriptionFee,
+    required bool payBookFines,
+    required bool returnOverdueBooks,
+  }) async {
+    final result = await DatabaseService.payMemberObligations(
+      member['id']?.toString() ?? '',
+      method,
+      paySubscriptionFee: paySubscriptionFee,
+      payBookFines: payBookFines,
+      returnOverdueBooks: returnOverdueBooks,
+    );
+    if (!mounted) return;
 
+    final err = result['error'] as String?;
+    if (err != null) {
       AppNotification.show(
         context,
-        'Iuran ${member['nama']} berhasil dilunasi via $method!',
-      );
-    } catch (e) {
-      if (!mounted) return;
-      AppNotification.show(
-        context,
-        e.toString().replaceAll('Exception: ', ''),
+        err,
         backgroundColor: const Color(0xFFC02227),
       );
+      return;
     }
+
+    final paidAmount = result['paidAmount'] as int? ?? 0;
+    final subPaid = result['subscriptionPaid'] as int? ?? 0;
+    final finePaid = result['finePaid'] as int? ?? 0;
+
+    final String label;
+    if (subPaid > 0 && finePaid > 0) {
+      label = 'Iuran & denda buku';
+    } else if (finePaid > 0) {
+      label = 'Denda buku';
+    } else {
+      label = 'Iuran';
+    }
+
+    AppNotification.show(
+      context,
+      '$label ${member['nama']} (Rp ${DatabaseService.formatRupiah(paidAmount)}) berhasil dilunasi via $method!',
+    );
+  }
+
+  Widget _buildBillingCard(Map<String, dynamic> member) {
+    final summary = DatabaseService.getMemberBillingSummary(member);
+    final bool hasSub = summary['hasUnpaidSubscription'] == true;
+    final int subAmount = summary['subscriptionAmount'] as int? ?? 0;
+    final List<Map<String, dynamic>> allFines =
+        List<Map<String, dynamic>>.from(summary['allFines'] as List);
+    final int fineAmount = summary['totalFineAmount'] as int? ?? 0;
+    final int totalDue = summary['totalDueAmount'] as int? ?? 0;
+    final foto = member['foto']?.toString() ?? '';
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0A000000),
+            blurRadius: 8,
+            offset: Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              CircleAvatar(
+                radius: 24,
+                backgroundColor: const Color(0xFFDCE8F5),
+                backgroundImage: foto.isNotEmpty
+                    ? (foto.startsWith('http')
+                        ? NetworkImage(foto)
+                        : (kIsWeb
+                            ? NetworkImage(foto)
+                            : FileImage(File(foto)) as ImageProvider))
+                    : null,
+                child: foto.isEmpty
+                    ? const Icon(Icons.person, color: Color(0xFF1B4965))
+                    : null,
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      member['nama'] ?? '-',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                      ),
+                    ),
+                    Text(
+                      'NPM: ${member['npm'] ?? '-'} • ${member['prodi'] ?? '-'}',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: Colors.grey,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        if (hasSub)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFDE8E8),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              'Iuran: Rp ${DatabaseService.formatRupiah(subAmount)}',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: Color(0xFFC02227),
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        if (fineAmount > 0)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFFF3E0),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              'Denda (${allFines.length} buku): Rp ${DatabaseService.formatRupiah(fineAmount)}',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: Color(0xFFE65100),
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF145E53),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 8,
+                  ),
+                ),
+                onPressed: () => _showPaymentDetailModal(member),
+                child: const Text(
+                  'Bayar',
+                  style: TextStyle(color: Colors.white, fontSize: 12),
+                ),
+              ),
+            ],
+          ),
+          if (allFines.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF8F5),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: const Color(0xFFE65100).withValues(alpha: 0.25),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ...allFines.map((fine) {
+                    final amount =
+                        DatabaseService.parseRupiahAmount(fine['amount']);
+                    final bool isActive = fine['source'] == 'active_borrow';
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 3),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '• ${fine['judul']} (${fine['late_text']}${isActive ? ' • Dipinjam' : ''})',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: Color(0xFF424242),
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            'Rp ${DatabaseService.formatRupiah(amount)}',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFFC02227),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }),
+                  if (hasSub) ...[
+                    const Divider(height: 10),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'Total Tagihan',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.black87,
+                          ),
+                        ),
+                        Text(
+                          'Rp ${DatabaseService.formatRupiah(totalDue)}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFFC02227),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHistoryCard(Map<String, dynamic> record) {
+    final items = (record['items'] as List?)?.join(', ') ?? 'Pembayaran';
+    final amount = DatabaseService.parseRupiahAmount(record['amount']);
+    final method = record['method']?.toString() ?? '-';
+    final paidAt = DateTime.tryParse(record['paid_at']?.toString() ?? '');
+    final timeStr = paidAt != null
+        ? '${paidAt.hour.toString().padLeft(2, '0')}:${paidAt.minute.toString().padLeft(2, '0')}'
+        : '';
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0A000000),
+            blurRadius: 8,
+            offset: Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: const Color(0xFFEAF5F2),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Icon(
+              Icons.check_circle_rounded,
+              color: Color(0xFF145E53),
+              size: 24,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  record['nama']?.toString() ?? '-',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13.5,
+                  ),
+                ),
+                Text(
+                  'NPM: ${record['npm'] ?? '-'} • $method${timeStr.isNotEmpty ? ' • $timeStr' : ''}',
+                  style: const TextStyle(fontSize: 11, color: Colors.grey),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  items,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: Color(0xFF333333),
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                'Rp ${DatabaseService.formatRupiah(amount)}',
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF145E53),
+                ),
+              ),
+              const SizedBox(height: 2),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE6F4EA),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: const Text(
+                  'Lunas',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF145E53),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -921,7 +1518,6 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                   child: Column(
                     children: [
                       const SizedBox(height: 18),
-                      // SearchBar NPM (Angka) + Tombol Filter Shopee
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 20.0),
                         child: Row(
@@ -939,16 +1535,12 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                                 ),
                                 child: TextField(
                                   controller: _searchController,
-                                  keyboardType: TextInputType.number,
-                                  inputFormatters: [
-                                    FilteringTextInputFormatter.digitsOnly,
-                                  ],
                                   textAlignVertical: TextAlignVertical.center,
                                   onChanged: (val) =>
                                       setState(() => _searchQuery = val.trim()),
                                   decoration: const InputDecoration(
                                     isDense: true,
-                                    hintText: 'Input NPM Mahasiswa (Angka)',
+                                    hintText: 'Cari Nama / NPM Mahasiswa',
                                     hintStyle: TextStyle(
                                       color: Color(0xFF9E9E9E),
                                       fontSize: 13.5,
@@ -1146,165 +1738,156 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                           ],
                         ),
                       ),
-                      const SizedBox(height: 14),
+                      const SizedBox(height: 12),
+
+                      // Filter Jenis Tagihan: Semua, Iuran, Denda, Riwayat
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20.0),
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: ['Semua', 'Iuran', 'Denda', 'Riwayat']
+                                .map((tab) {
+                              final selected = _billingFilter == tab;
+                              return Padding(
+                                padding: const EdgeInsets.only(right: 8),
+                                child: ChoiceChip(
+                                  label: Text(tab),
+                                  selected: selected,
+                                  selectedColor: const Color(0xFF145E53),
+                                  backgroundColor: Colors.white,
+                                  side: BorderSide(
+                                    color: selected
+                                        ? const Color(0xFF145E53)
+                                        : const Color(0xFFE2E4E8),
+                                  ),
+                                  labelStyle: TextStyle(
+                                    color: selected
+                                        ? Colors.white
+                                        : const Color(0xFF424242),
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                  onSelected: (_) =>
+                                      setState(() => _billingFilter = tab),
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
 
                       Expanded(
-                        child: StreamBuilder<List>(
-                          key: ValueKey('unpaid_stream_$_refreshSeed'),
-                          stream: DatabaseService.getUnpaidMembers(),
-                          builder: (context, snapshot) {
-                            final list = snapshot.data ?? [];
-                            final filtered = list.where((m) {
-                              final npm =
-                                  m['npm']?.toString().toLowerCase() ?? '';
-                              final prodiRaw = m['prodi']?.toString() ?? '';
-                              final prodiLower = prodiRaw.toLowerCase();
-                              final q = _searchQuery.toLowerCase();
+                        child: _billingFilter == 'Riwayat'
+                            ? StreamBuilder<List<Map<String, dynamic>>>(
+                                key: ValueKey('history_stream_$_refreshSeed'),
+                                stream: DatabaseService.getPaymentHistory(),
+                                builder: (context, snapshot) {
+                                  final history = snapshot.data ?? [];
+                                  final filtered = history
+                                      .where(_matchesMemberFilter)
+                                      .toList();
 
-                              final matchesQuery = npm.contains(q);
-
-                              bool matchesFakultas = true;
-                              if (_selectedFakultas != 'Semua') {
-                                final prodiList =
-                                    _fakultasProdiMap[_selectedFakultas] ?? [];
-                                matchesFakultas = prodiList.any(
-                                  (p) => p.toLowerCase() == prodiLower,
-                                );
-                              }
-
-                              final matchesProdi = _selectedProdi == 'Semua' ||
-                                  prodiLower == _selectedProdi.toLowerCase();
-
-                              return matchesQuery &&
-                                  matchesFakultas &&
-                                  matchesProdi;
-                            }).toList();
-
-                            return RefreshIndicator(
-                              color: const Color(0xFF145E53),
-                              onRefresh: _handleRefresh,
-                              child: filtered.isEmpty
-                                  ? ListView(
-                                      physics:
-                                          const AlwaysScrollableScrollPhysics(),
-                                      children: const [
-                                        SizedBox(height: 110),
-                                        Center(
-                                          child: Text(
-                                            'Tidak ada tunggakan iuran.',
-                                            style:
-                                                TextStyle(color: Colors.grey),
-                                          ),
-                                        ),
-                                      ],
-                                    )
-                                  : ListView.builder(
-                                      physics:
-                                          const AlwaysScrollableScrollPhysics(),
-                                      padding: const EdgeInsets.fromLTRB(
-                                        20,
-                                        0,
-                                        20,
-                                        30,
-                                      ),
-                                      itemCount: filtered.length,
-                                      itemBuilder: (context, index) {
-                                        final member = filtered[index];
-                                        final foto =
-                                            member['foto']?.toString() ?? '';
-                                        final imgProvider =
-                                            ImageHelper.imageProvider(foto);
-
-                                        return Container(
-                                          margin:
-                                              const EdgeInsets.only(bottom: 12),
-                                          padding: const EdgeInsets.all(14),
-                                          decoration: BoxDecoration(
-                                            color: Colors.white,
-                                            borderRadius:
-                                                BorderRadius.circular(20),
-                                            boxShadow: const [
-                                              BoxShadow(
-                                                  color: Color(0x0A000000),
-                                                  blurRadius: 8,
-                                                  offset: Offset(0, 3)),
+                                  return RefreshIndicator(
+                                    color: const Color(0xFF145E53),
+                                    onRefresh: _handleRefresh,
+                                    child: filtered.isEmpty
+                                        ? ListView(
+                                            physics:
+                                                const AlwaysScrollableScrollPhysics(),
+                                            children: const [
+                                              SizedBox(height: 100),
+                                              Center(
+                                                child: Text(
+                                                  'Belum ada riwayat pembayaran.',
+                                                  style: TextStyle(
+                                                      color: Colors.grey),
+                                                ),
+                                              ),
                                             ],
+                                          )
+                                        : ListView.builder(
+                                            physics:
+                                                const AlwaysScrollableScrollPhysics(),
+                                            padding: const EdgeInsets.fromLTRB(
+                                                20, 0, 20, 30),
+                                            itemCount: filtered.length,
+                                            itemBuilder: (context, index) =>
+                                                _buildHistoryCard(
+                                                    filtered[index]),
                                           ),
-                                          child: Row(
+                                  );
+                                },
+                              )
+                            : StreamBuilder<List<Map<String, dynamic>>>(
+                                key: ValueKey('unpaid_stream_$_refreshSeed'),
+                                stream: DatabaseService.getMembers(),
+                                builder: (context, snapshot) {
+                                  final members = snapshot.data ?? [];
+                                  final filtered = members.where((m) {
+                                    if (!_matchesMemberFilter(m)) return false;
+                                    final summary =
+                                        DatabaseService.getMemberBillingSummary(
+                                            m);
+                                    if (summary['hasAnyDue'] != true) {
+                                      return false;
+                                    }
+                                    if (_billingFilter == 'Iuran') {
+                                      return summary['hasUnpaidSubscription'] ==
+                                          true;
+                                    }
+                                    if (_billingFilter == 'Denda') {
+                                      return (summary['totalFineAmount']
+                                              as int) >
+                                          0;
+                                    }
+                                    return true;
+                                  }).toList();
+
+                                  final String emptyMessage;
+                                  if (_billingFilter == 'Denda') {
+                                    emptyMessage =
+                                        'Tidak ada denda keterlambatan buku.';
+                                  } else if (_billingFilter == 'Iuran') {
+                                    emptyMessage =
+                                        'Tidak ada tunggakan iuran.';
+                                  } else {
+                                    emptyMessage =
+                                        'Tidak ada tunggakan iuran atau denda.';
+                                  }
+
+                                  return RefreshIndicator(
+                                    color: const Color(0xFF145E53),
+                                    onRefresh: _handleRefresh,
+                                    child: filtered.isEmpty
+                                        ? ListView(
+                                            physics:
+                                                const AlwaysScrollableScrollPhysics(),
                                             children: [
-                                              CircleAvatar(
-                                                radius: 24,
-                                                backgroundColor:
-                                                    const Color(0xFFDCE8F5),
-                                                backgroundImage: imgProvider,
-                                                child: imgProvider == null
-                                                    ? const Icon(Icons.person,
-                                                        color:
-                                                            Color(0xFF1B4965))
-                                                    : null,
-                                              ),
-                                              const SizedBox(width: 14),
-                                              Expanded(
-                                                child: Column(
-                                                  crossAxisAlignment:
-                                                      CrossAxisAlignment.start,
-                                                  children: [
-                                                    Text(
-                                                      member['nama'] ?? '-',
-                                                      style: const TextStyle(
-                                                          fontWeight:
-                                                              FontWeight.bold,
-                                                          fontSize: 14),
-                                                    ),
-                                                    Text(
-                                                      'NPM: ${member['npm'] ?? '-'} • ${member['prodi'] ?? '-'}',
-                                                      style: const TextStyle(
-                                                          fontSize: 11.5,
-                                                          color: Colors.grey),
-                                                    ),
-                                                    const SizedBox(height: 4),
-                                                    Text(
-                                                      'Kekurangan: Rp ${member['kekurangan_iuran'] ?? '2,000'}',
-                                                      style: const TextStyle(
-                                                        fontSize: 12,
-                                                        color:
-                                                            Color(0xFFC02227),
-                                                        fontWeight:
-                                                            FontWeight.bold,
-                                                      ),
-                                                    ),
-                                                  ],
+                                              const SizedBox(height: 100),
+                                              Center(
+                                                child: Text(
+                                                  emptyMessage,
+                                                  style: const TextStyle(
+                                                      color: Colors.grey),
                                                 ),
-                                              ),
-                                              ElevatedButton(
-                                                style: ElevatedButton.styleFrom(
-                                                  backgroundColor:
-                                                      const Color(0xFF145E53),
-                                                  shape: RoundedRectangleBorder(
-                                                      borderRadius:
-                                                          BorderRadius.circular(
-                                                              16)),
-                                                  padding: const EdgeInsets
-                                                      .symmetric(
-                                                      horizontal: 14,
-                                                      vertical: 8),
-                                                ),
-                                                onPressed: () =>
-                                                    _showPaymentDetailModal(
-                                                        member),
-                                                child: const Text('Bayar',
-                                                    style: TextStyle(
-                                                        color: Colors.white,
-                                                        fontSize: 12)),
                                               ),
                                             ],
+                                          )
+                                        : ListView.builder(
+                                            physics:
+                                                const AlwaysScrollableScrollPhysics(),
+                                            padding: const EdgeInsets.fromLTRB(
+                                                20, 0, 20, 30),
+                                            itemCount: filtered.length,
+                                            itemBuilder: (context, index) =>
+                                                _buildBillingCard(
+                                                    filtered[index]),
                                           ),
-                                        );
-                                      },
-                                    ),
-                            );
-                          },
-                        ),
+                                  );
+                                },
+                              ),
                       ),
                     ],
                   ),

@@ -152,36 +152,27 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
       'prodi': _selectedProdi,
       'tanggal_lahir':
           _tglController.text.trim().isEmpty ? '-' : _tglController.text.trim(),
-      'lunas': true,
-      'nominal_bayar': 0,
+      'lunas': false,
       'biometrik_terdaftar':
           _faceEmbedding != null || _faceEmbeddingsMulti != null,
       'foto': _facePhotoPath ?? '',
-      if (_faceEmbedding != null) 'face_embedding': _faceEmbedding,
-      if (_faceEmbedding != null) 'embedding': _faceEmbedding,
-      if (_faceEmbeddingsMulti != null) 'embeddings': _faceEmbeddingsMulti,
-      'kekurangan_iuran': '0',
-      'borrowed_books': [],
+      'face_embedding': _faceEmbedding,
+      'embedding': _faceEmbedding,
+      'embeddings': _faceEmbeddingsMulti,
+      'kekurangan_iuran': '2,000',
+      'tagihan': '2.000,00',
+      'borrowed_books': <Map<String, dynamic>>[],
+      'unpaid_fines': <Map<String, dynamic>>[],
     };
 
     try {
       await DatabaseService.addMember(newMemberData);
 
-      if (!mounted) return;
-      Navigator.pop(
-        context,
-        'Anggota "${_namaController.text.trim()}" berhasil ditambahkan!',
-      );
-    } catch (e) {
-      if (!mounted) return;
-      AppNotification.show(
-        context,
-        e.toString().replaceAll('Exception: ', ''),
-        backgroundColor: Colors.redAccent,
-      );
-    } finally {
-      if (mounted) setState(() => _isSaving = false);
-    }
+    if (!mounted) return;
+    Navigator.pop(
+      context,
+      'Anggota "${_namaController.text.trim()}" terdaftar! Silakan bayar iuran di menu Pembayaran.',
+    );
   }
 
   @override

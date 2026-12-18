@@ -51,7 +51,7 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
           VisuraNavItemData(icon: Icons.menu_book_rounded, label: 'Buku'),
           VisuraNavItemData(
             icon: Icons.account_balance_wallet_rounded,
-            label: 'Langganan',
+            label: 'Pembayaran',
           ),
         ],
       ),
@@ -185,7 +185,9 @@ class _DashboardTabState extends State<DashboardTab> {
                   )
                 else
                   Flexible(
-                    child: ListView.separated(
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: ListView.separated(
                       shrinkWrap: true,
                       itemCount: visitorsInside.length,
                       separatorBuilder: (_, __) => const Divider(height: 1),
@@ -284,6 +286,7 @@ class _DashboardTabState extends State<DashboardTab> {
                           ),
                         );
                       },
+                    ),
                     ),
                   ),
               ],
@@ -413,11 +416,7 @@ class _DashboardTabState extends State<DashboardTab> {
                             final books = (m['borrowed_books'] as List?) ?? [];
                             totalBukuDipinjam += books.length;
 
-                            final bool isLunas = m['lunas'] == true;
-                            final String kekurangan =
-                                m['kekurangan_iuran']?.toString() ?? '0';
-                            if (!isLunas ||
-                                (kekurangan != '0' && kekurangan.isNotEmpty)) {
+                            if (DatabaseService.hasUnpaidBilling(m)) {
                               totalTunggakan++;
                             }
                           }
@@ -523,14 +522,24 @@ class _DashboardTabState extends State<DashboardTab> {
                                   ),
                                   VisuraEntrance(
                                     delay: const Duration(milliseconds: 230),
-                                    child: VisuraInteractiveStatCard(
-                                      value: '$totalTunggakan',
-                                      title: 'Tunggakan Iuran',
-                                      icon:
-                                          Icons.account_balance_wallet_rounded,
-                                      circleColor: const Color(0xFFBA1A1A),
-                                      onTap: () =>
-                                          widget.onNavigateTab?.call(3),
+                                    child: StreamBuilder<JsonMap>(
+                                      stream:
+                                          DatabaseService.getDashboardStats(),
+                                      builder: (context, statsSnap) {
+                                        final tunggakan = statsSnap
+                                                .data?['tunggakan_iuran']
+                                                ?.toString() ??
+                                            '$totalTunggakan';
+                                        return VisuraInteractiveStatCard(
+                                          value: tunggakan,
+                                          title: 'Tunggakan & Denda',
+                                          icon: Icons
+                                              .account_balance_wallet_rounded,
+                                          circleColor: const Color(0xFFBA1A1A),
+                                          onTap: () =>
+                                              widget.onNavigateTab?.call(3),
+                                        );
+                                      },
                                     ),
                                   ),
                                 ],

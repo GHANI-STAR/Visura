@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:visura/core/widgets/visura_animations.dart';
 import '../../core/database/firebase_service.dart';
@@ -17,6 +20,15 @@ class _BookListScreenState extends State<BookListScreen> {
   String _searchQuery = '';
   String _selectedCategory = 'Semua';
   int _refreshSeed = 0;
+  Timer? _dueTicker;
+
+  @override
+  void initState() {
+    super.initState();
+    _dueTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
 
   // Daftar kategori diurutkan sesuai abjad (A-Z)
   final List<String> _kategoriAbjadList = const [
@@ -37,6 +49,7 @@ class _BookListScreenState extends State<BookListScreen> {
 
   @override
   void dispose() {
+    _dueTicker?.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -475,252 +488,369 @@ class _BookListScreenState extends State<BookListScreen> {
                             ),
                             child: ClipRRect(
                               borderRadius: BorderRadius.circular(15),
-                              child: StreamBuilder<List>(
-                                key: ValueKey('books_stream_$_refreshSeed'),
-                                stream: DatabaseService.getBooks(),
-                                builder: (context, snapshot) {
-                                  final bookList = snapshot.data ?? [];
-                                  final filteredBooks = bookList.where((item) {
-                                    final judul = item['judul']
-                                            ?.toString()
-                                            .toLowerCase() ??
-                                        '';
-                                    final kode = item['kode']
-                                            ?.toString()
-                                            .toLowerCase() ??
-                                        '';
-                                    final kategori = item['kategori']
-                                            ?.toString()
-                                            .toLowerCase() ??
-                                        '';
-                                    final q = _searchQuery.toLowerCase();
+                              child: StreamBuilder<List<Map<String, dynamic>>>(
+                                stream: DatabaseService.getMembers(),
+                                builder: (context, memberSnap) {
+                                  return StreamBuilder<List>(
+                                    key: ValueKey('books_stream_$_refreshSeed'),
+                                    stream: DatabaseService.getBooks(),
+                                    builder: (context, snapshot) {
+                                      final bookList = snapshot.data ?? [];
+                                      final filteredBooks =
+                                          bookList.where((item) {
+                                        final judul = item['judul']
+                                                ?.toString()
+                                                .toLowerCase() ??
+                                            '';
+                                        final kode = item['kode']
+                                                ?.toString()
+                                                .toLowerCase() ??
+                                            '';
+                                        final kategori = item['kategori']
+                                                ?.toString()
+                                                .toLowerCase() ??
+                                            '';
+                                        final q = _searchQuery.toLowerCase();
 
-                                    final matchesQuery =
-                                        judul.contains(q) || kode.contains(q);
-                                    final matchesCategory =
-                                        _selectedCategory == 'Semua' ||
-                                            kategori ==
-                                                _selectedCategory.toLowerCase();
+                                        final matchesQuery =
+                                            judul.contains(q) ||
+                                                kode.contains(q);
+                                        final matchesCategory =
+                                            _selectedCategory == 'Semua' ||
+                                                kategori ==
+                                                    _selectedCategory
+                                                        .toLowerCase();
 
-                                    return matchesQuery && matchesCategory;
-                                  }).toList();
+                                        return matchesQuery && matchesCategory;
+                                      }).toList();
 
-                                  return RefreshIndicator(
-                                    color: const Color(0xFF145E53),
-                                    onRefresh: _handleRefresh,
-                                    child: filteredBooks.isEmpty
-                                        ? ListView(
-                                            physics:
-                                                const AlwaysScrollableScrollPhysics(),
-                                            children: const [
-                                              SizedBox(height: 110),
-                                              Center(
-                                                child: Text(
-                                                  'Koleksi buku tidak ditemukan.',
-                                                  style: TextStyle(
-                                                      color: Colors.grey),
-                                                ),
-                                              ),
-                                            ],
-                                          )
-                                        : ListView.builder(
-                                            physics:
-                                                const AlwaysScrollableScrollPhysics(),
-                                            padding: const EdgeInsets.all(10),
-                                            itemCount: filteredBooks.length,
-                                            itemBuilder: (context, index) {
-                                              final book = filteredBooks[index];
-                                              final cover =
-                                                  book['cover']?.toString() ??
+                                      return RefreshIndicator(
+                                        color: const Color(0xFF145E53),
+                                        onRefresh: _handleRefresh,
+                                        child: filteredBooks.isEmpty
+                                            ? ListView(
+                                                physics:
+                                                    const AlwaysScrollableScrollPhysics(),
+                                                children: const [
+                                                  SizedBox(height: 110),
+                                                  Center(
+                                                    child: Text(
+                                                      'Koleksi buku tidak ditemukan.',
+                                                      style: TextStyle(
+                                                          color: Colors.grey),
+                                                    ),
+                                                  ),
+                                                ],
+                                              )
+                                            : ListView.builder(
+                                                physics:
+                                                    const AlwaysScrollableScrollPhysics(),
+                                                padding:
+                                                    const EdgeInsets.all(10),
+                                                itemCount: filteredBooks.length,
+                                                itemBuilder: (context, index) {
+                                                  final book =
+                                                      filteredBooks[index];
+                                                  final cover = book['cover']
+                                                          ?.toString() ??
                                                       '';
-                                              final heroTag =
-                                                  'book_cover_${book['id'] ?? book['kode'] ?? index}';
+                                                  final bookKode = book['kode']
+                                                          ?.toString() ??
+                                                      '';
+                                                  final heroTag =
+                                                      'book_cover_${book['id'] ?? bookKode}';
+                                                  final borrowers =
+                                                      DatabaseService
+                                                          .getBorrowersOfBook(
+                                                              bookKode);
+                                                  final overdueCount = borrowers
+                                                      .where((b) =>
+                                                          b['isOverdue'] ==
+                                                          true)
+                                                      .length;
 
-                                              return VisuraEntrance(
-                                                delay: Duration(
-                                                  milliseconds:
-                                                      (index.clamp(0, 6)) * 40,
-                                                ),
-                                                beginOffset:
-                                                    const Offset(0, 0.06),
-                                                child: VisuraPressScale(
-                                                  child: InkWell(
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                            12),
-                                                    onTap: () async {
-                                                      final msg =
-                                                          await Navigator.push<
-                                                              String>(
-                                                        context,
-                                                        VisuraRoute(
-                                                          page:
-                                                              BookDetailScreen(
-                                                            book: book,
-                                                          ),
-                                                          type:
-                                                              VisuraTransitionType
-                                                                  .slideRight,
-                                                        ),
-                                                      );
-                                                      if (msg != null &&
-                                                          context.mounted) {
-                                                        AppNotification.show(
-                                                          context,
-                                                          msg,
-                                                          backgroundColor:
-                                                              const Color(
-                                                                  0xFFC02227),
-                                                        );
-                                                      }
-                                                    },
-                                                    child: Container(
-                                                      margin:
-                                                          const EdgeInsets.only(
-                                                        bottom: 10,
-                                                      ),
-                                                      padding:
-                                                          const EdgeInsets.all(
-                                                              10),
-                                                      decoration: BoxDecoration(
-                                                        color: Colors.white,
+                                                  final String statusLabel;
+                                                  final Color statusBg;
+                                                  final Color statusFg;
+                                                  if (overdueCount > 0) {
+                                                    statusLabel =
+                                                        'Tenggat ($overdueCount)';
+                                                    statusBg =
+                                                        const Color(0xFFFDE8E8);
+                                                    statusFg =
+                                                        const Color(0xFFC02227);
+                                                  } else if (borrowers
+                                                      .isNotEmpty) {
+                                                    statusLabel =
+                                                        'Dipinjam (${borrowers.length})';
+                                                    statusBg =
+                                                        const Color(0xFFE8F0FE);
+                                                    statusFg =
+                                                        const Color(0xFF1A73E8);
+                                                  } else {
+                                                    statusLabel = 'Tersedia';
+                                                    statusBg =
+                                                        const Color(0xFFE6F4EA);
+                                                    statusFg =
+                                                        const Color(0xFF145E53);
+                                                  }
+
+                                                  return VisuraEntrance(
+                                                    delay: Duration(
+                                                      milliseconds:
+                                                          (index.clamp(0, 6)) *
+                                                              40,
+                                                    ),
+                                                    beginOffset:
+                                                        const Offset(0, 0.06),
+                                                    child: VisuraPressScale(
+                                                      child: InkWell(
                                                         borderRadius:
                                                             BorderRadius
                                                                 .circular(12),
-                                                        boxShadow: const [
-                                                          BoxShadow(
-                                                            color: Color(
-                                                                0x08000000),
-                                                            blurRadius: 6,
-                                                            offset:
-                                                                Offset(0, 2),
+                                                        onTap: () async {
+                                                          final msg =
+                                                              await Navigator
+                                                                  .push<String>(
+                                                            context,
+                                                            VisuraRoute(
+                                                              page:
+                                                                  BookDetailScreen(
+                                                                book: book,
+                                                              ),
+                                                              type:
+                                                                  VisuraTransitionType
+                                                                      .slideRight,
+                                                            ),
+                                                          );
+                                                          if (msg != null &&
+                                                              context.mounted) {
+                                                            AppNotification
+                                                                .show(
+                                                              context,
+                                                              msg,
+                                                              backgroundColor:
+                                                                  const Color(
+                                                                      0xFFC02227),
+                                                            );
+                                                          }
+                                                        },
+                                                        child: Container(
+                                                          margin:
+                                                              const EdgeInsets
+                                                                  .only(
+                                                            bottom: 10,
                                                           ),
-                                                        ],
-                                                      ),
-                                                      child: Row(
-                                                        children: [
-                                                          Hero(
-                                                            tag: heroTag,
-                                                            child: ClipRRect(
-                                                              borderRadius:
-                                                                  BorderRadius
-                                                                      .circular(
-                                                                          8),
-                                                              child: Container(
-                                                                width: 58,
-                                                                height: 64,
-                                                                color: const Color(
-                                                                    0xFFEFF2F5),
-                                                                child: ImageHelper.buildImage(
-                                                                  cover,
-                                                                  fit: BoxFit
-                                                                      .cover,
-                                                                  fallback:
-                                                                      const Icon(
-                                                                    Icons
-                                                                        .menu_book_rounded,
-                                                                    color: Color(
-                                                                        0xFF145E53),
+                                                          padding:
+                                                              const EdgeInsets
+                                                                  .all(10),
+                                                          decoration:
+                                                              BoxDecoration(
+                                                            color: Colors.white,
+                                                            borderRadius:
+                                                                BorderRadius
+                                                                    .circular(
+                                                                        12),
+                                                            boxShadow: const [
+                                                              BoxShadow(
+                                                                color: Color(
+                                                                    0x08000000),
+                                                                blurRadius: 6,
+                                                                offset: Offset(
+                                                                    0, 2),
+                                                              ),
+                                                            ],
+                                                          ),
+                                                          child: Row(
+                                                            children: [
+                                                              Hero(
+                                                                tag: heroTag,
+                                                                child:
+                                                                    ClipRRect(
+                                                                  borderRadius:
+                                                                      BorderRadius
+                                                                          .circular(
+                                                                              8),
+                                                                  child:
+                                                                      Container(
+                                                                    width: 58,
+                                                                    height: 64,
+                                                                    color: const Color(
+                                                                        0xFFEFF2F5),
+                                                                    child: cover
+                                                                            .isNotEmpty
+                                                                        ? (cover.startsWith('http')
+                                                                            ? Image.network(
+                                                                                cover,
+                                                                                fit: BoxFit.cover,
+                                                                              )
+                                                                            : (kIsWeb
+                                                                                ? Image.network(
+                                                                                    cover,
+                                                                                    fit: BoxFit.cover,
+                                                                                  )
+                                                                                : Image.file(
+                                                                                    File(cover),
+                                                                                    fit: BoxFit.cover,
+                                                                                  )))
+                                                                        : const Icon(
+                                                                            Icons
+                                                                                .menu_book_rounded,
+                                                                            color:
+                                                                                Color(0xFF145E53),
+                                                                          ),
                                                                   ),
                                                                 ),
                                                               ),
-                                                            ),
-                                                          ),
-                                                          const SizedBox(
-                                                              width: 14),
-                                                          const Column(
-                                                            crossAxisAlignment:
-                                                                CrossAxisAlignment
-                                                                    .start,
-                                                            children: [
-                                                              Text(
-                                                                'Judul Buku',
-                                                                style:
-                                                                    TextStyle(
-                                                                  fontSize: 12,
-                                                                  fontWeight:
-                                                                      FontWeight
-                                                                          .w600,
-                                                                  color: Color(
-                                                                      0xFF2B2B2B),
-                                                                ),
+                                                              const SizedBox(
+                                                                  width: 14),
+                                                              const Column(
+                                                                crossAxisAlignment:
+                                                                    CrossAxisAlignment
+                                                                        .start,
+                                                                children: [
+                                                                  Text(
+                                                                    'Judul Buku',
+                                                                    style:
+                                                                        TextStyle(
+                                                                      fontSize:
+                                                                          12,
+                                                                      fontWeight:
+                                                                          FontWeight
+                                                                              .w600,
+                                                                      color: Color(
+                                                                          0xFF2B2B2B),
+                                                                    ),
+                                                                  ),
+                                                                  SizedBox(
+                                                                      height:
+                                                                          12),
+                                                                  Text(
+                                                                    'Kode Buku',
+                                                                    style:
+                                                                        TextStyle(
+                                                                      fontSize:
+                                                                          12,
+                                                                      fontWeight:
+                                                                          FontWeight
+                                                                              .w600,
+                                                                      color: Color(
+                                                                          0xFF2B2B2B),
+                                                                    ),
+                                                                  ),
+                                                                  SizedBox(
+                                                                      height:
+                                                                          10),
+                                                                  Text(
+                                                                    'Status',
+                                                                    style:
+                                                                        TextStyle(
+                                                                      fontSize:
+                                                                          12,
+                                                                      fontWeight:
+                                                                          FontWeight
+                                                                              .w600,
+                                                                      color: Color(
+                                                                          0xFF2B2B2B),
+                                                                    ),
+                                                                  ),
+                                                                ],
                                                               ),
-                                                              SizedBox(
-                                                                  height: 14),
-                                                              Text(
-                                                                'Kode Buku',
-                                                                style:
-                                                                    TextStyle(
-                                                                  fontSize: 12,
-                                                                  fontWeight:
-                                                                      FontWeight
-                                                                          .w600,
-                                                                  color: Color(
-                                                                      0xFF2B2B2B),
+                                                              const SizedBox(
+                                                                  width: 10),
+                                                              Expanded(
+                                                                child: Column(
+                                                                  crossAxisAlignment:
+                                                                      CrossAxisAlignment
+                                                                          .end,
+                                                                  children: [
+                                                                    Text(
+                                                                      book['judul'] ??
+                                                                          '-',
+                                                                      textAlign:
+                                                                          TextAlign
+                                                                              .right,
+                                                                      maxLines:
+                                                                          2,
+                                                                      overflow:
+                                                                          TextOverflow
+                                                                              .ellipsis,
+                                                                      style:
+                                                                          const TextStyle(
+                                                                        fontSize:
+                                                                            12,
+                                                                        fontWeight:
+                                                                            FontWeight.w600,
+                                                                        color: Color(
+                                                                            0xFF2B2B2B),
+                                                                        height:
+                                                                            1.2,
+                                                                      ),
+                                                                    ),
+                                                                    const SizedBox(
+                                                                        height:
+                                                                            8),
+                                                                    Text(
+                                                                      book['kode'] ??
+                                                                          '-',
+                                                                      textAlign:
+                                                                          TextAlign
+                                                                              .right,
+                                                                      style:
+                                                                          const TextStyle(
+                                                                        fontSize:
+                                                                            12,
+                                                                        fontWeight:
+                                                                            FontWeight.w600,
+                                                                        color: Color(
+                                                                            0xFF2B2B2B),
+                                                                      ),
+                                                                    ),
+                                                                    const SizedBox(
+                                                                        height:
+                                                                            6),
+                                                                    Container(
+                                                                      padding: const EdgeInsets
+                                                                          .symmetric(
+                                                                        horizontal:
+                                                                            8,
+                                                                        vertical:
+                                                                            3,
+                                                                      ),
+                                                                      decoration:
+                                                                          BoxDecoration(
+                                                                        color:
+                                                                            statusBg,
+                                                                        borderRadius:
+                                                                            BorderRadius.circular(8),
+                                                                      ),
+                                                                      child:
+                                                                          Text(
+                                                                        statusLabel,
+                                                                        style:
+                                                                            TextStyle(
+                                                                          fontSize:
+                                                                              10.5,
+                                                                          fontWeight:
+                                                                              FontWeight.bold,
+                                                                          color:
+                                                                              statusFg,
+                                                                        ),
+                                                                      ),
+                                                                    ),
+                                                                  ],
                                                                 ),
                                                               ),
                                                             ],
                                                           ),
-                                                          const SizedBox(
-                                                              width: 10),
-                                                          Expanded(
-                                                            child: Column(
-                                                              crossAxisAlignment:
-                                                                  CrossAxisAlignment
-                                                                      .end,
-                                                              children: [
-                                                                Text(
-                                                                  book['judul'] ??
-                                                                      '-',
-                                                                  textAlign:
-                                                                      TextAlign
-                                                                          .right,
-                                                                  maxLines: 2,
-                                                                  overflow:
-                                                                      TextOverflow
-                                                                          .ellipsis,
-                                                                  style:
-                                                                      const TextStyle(
-                                                                    fontSize:
-                                                                        12,
-                                                                    fontWeight:
-                                                                        FontWeight
-                                                                            .w600,
-                                                                    color: Color(
-                                                                        0xFF2B2B2B),
-                                                                    height: 1.2,
-                                                                  ),
-                                                                ),
-                                                                const SizedBox(
-                                                                    height: 10),
-                                                                Text(
-                                                                  book['kode'] ??
-                                                                      '-',
-                                                                  textAlign:
-                                                                      TextAlign
-                                                                          .right,
-                                                                  style:
-                                                                      const TextStyle(
-                                                                    fontSize:
-                                                                        12,
-                                                                    fontWeight:
-                                                                        FontWeight
-                                                                            .w600,
-                                                                    color: Color(
-                                                                        0xFF2B2B2B),
-                                                                  ),
-                                                                ),
-                                                              ],
-                                                            ),
-                                                          ),
-                                                        ],
+                                                        ),
                                                       ),
                                                     ),
-                                                  ),
-                                                ),
-                                              );
-                                            },
-                                          ),
+                                                  );
+                                                },
+                                              ),
+                                      );
+                                    },
                                   );
                                 },
                               ),

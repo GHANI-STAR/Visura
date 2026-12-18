@@ -689,7 +689,7 @@ class _FaceScanScreenState extends State<FaceScanScreen>
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Text(
-                'Peringatan tampil ${_cooldownSeconds} detik — Bayar iuran dulu untuk dapat masuk',
+                'Peringatan tampil $_cooldownSeconds detik — Bayar iuran dulu untuk dapat masuk',
                 textAlign: TextAlign.center,
                 style: const TextStyle(
                   fontSize: 10.5,
@@ -989,57 +989,78 @@ class _FaceScanScreenState extends State<FaceScanScreen>
                         'Tidak ada pinjaman',
                         style: TextStyle(fontSize: 9.5, color: Colors.grey),
                       )
-                    else
-                      ...borrowedBooks.take(2).toList().asMap().entries.map(
-                        (entry) {
-                          final idx = entry.key;
-                          final b = entry.value;
-                          final backendStatus =
-                              b['status_tenggat']?.toString() ?? '';
-                          final due = (backendStatus.isNotEmpty &&
-                                  backendStatus != '-')
-                              ? {
-                                  'isOverdue': b['isOverdue'] == true,
-                                  'text': backendStatus,
-                                }
-                              : DatabaseService.checkDueStatus(
-                                  b['due_at']?.toString() ??
-                                      b['borrowed_at']?.toString(),
-                                );
-                          final isOverdue = due['isOverdue'] == true;
-                          return Padding(
-                            padding: EdgeInsets.only(top: idx == 0 ? 0 : 2),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  '${idx + 1}. ${b['judul'] ?? 'Buku'}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 9.5,
-                                    color: Colors.black87,
-                                  ),
+                    else ...[
+                      Builder(
+                        builder: (context) {
+                          final due0 = DatabaseService.checkBorrowDueStatus(
+                            borrowedBooks[0],
+                          );
+                          final bool overdue0 = due0['isOverdue'] == true;
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '1. ${borrowedBooks[0]['judul'] ?? 'Buku'}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 9.5,
+                                  color: Colors.black87,
                                 ),
-                                Text(
-                                  due['text'].toString(),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 8.5,
-                                    color: isOverdue
-                                        ? const Color(0xFFE53935)
-                                        : const Color(0xFF757575),
-                                    fontWeight: isOverdue
-                                        ? FontWeight.w600
-                                        : FontWeight.w500,
-                                  ),
+                              ),
+                              Text(
+                                due0['text']?.toString() ?? '-',
+                                style: TextStyle(
+                                  fontSize: 8.5,
+                                  color: overdue0
+                                      ? const Color(0xFFE53935)
+                                      : const Color(0xFF145E53),
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              if (borrowedBooks.length > 1) ...[
+                                const SizedBox(height: 2),
+                                Builder(
+                                  builder: (context) {
+                                    final due1 =
+                                        DatabaseService.checkBorrowDueStatus(
+                                      borrowedBooks[1],
+                                    );
+                                    final bool overdue1 =
+                                        due1['isOverdue'] == true;
+                                    return Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          '2. ${borrowedBooks[1]['judul'] ?? 'Buku'}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 9.5,
+                                            color: Colors.black87,
+                                          ),
+                                        ),
+                                        Text(
+                                          due1['text']?.toString() ?? '-',
+                                          style: TextStyle(
+                                            fontSize: 8.5,
+                                            color: overdue1
+                                                ? const Color(0xFFE53935)
+                                                : const Color(0xFF757575),
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
+                                      ],
+                                    );
+                                  },
                                 ),
                               ],
-                            ),
+                            ],
                           );
                         },
                       ),
+                    ],
                   ],
                 ),
               ),
@@ -1055,7 +1076,7 @@ class _FaceScanScreenState extends State<FaceScanScreen>
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Text(
-                'Jeda ${_cooldownSeconds} detik — Scan berikutnya akan tercatat sebagai ${isMasuk ? "KELUAR" : "MASUK"}',
+                'Jeda $_cooldownSeconds detik — Scan berikutnya akan tercatat sebagai ${isMasuk ? "KELUAR" : "MASUK"}',
                 textAlign: TextAlign.center,
                 style: const TextStyle(
                   fontSize: 10.5,

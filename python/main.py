@@ -1,20 +1,23 @@
 from datetime import datetime, timedelta, timezone
-from email.message import EmailMessage
+import math
 import os
-import random
-import smtplib
 from typing import Any, Dict, List, Optional
+
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from firebase_admin import firestore
 from pydantic import BaseModel
 from werkzeug.security import check_password_hash, generate_password_hash
+
 from .firebase_config import db
 
 app = FastAPI(
     title="Library Face Scan Backend",
-    description="Backend Python untuk integrasi Kios Presensi Wajah & Firestore",
-    version="1.0.0",
+    description=(
+        "Backend Python Visura: Autentikasi Admin Eksklusif (Wajah / Password"
+        " Switch), Validasi Silang Mahasiswa-Admin, Pinjaman 2 Menit & Denda"
+    ),
+    version="1.2.0",
 )
 
 app.add_middleware(
@@ -26,10 +29,17 @@ app.add_middleware(
 )
 
 # ==========================================
-# KONFIGURASI SISTEM
+# KONFIGURASI SISTEM (Bisa diubah via .env / dashboard hosting)
 # ==========================================
-DURASI_SEMESTER_HARI = 180
-DEFAULT_DURASI_PINJAM_HARI = 7
+DURASI_SEMESTER_HARI = int(os.getenv("DURASI_SEMESTER_HARI", "180"))
+DEFAULT_DURASI_PINJAM_MENIT = int(os.getenv("LOAN_DUE_MINUTES", "2"))
+DENDA_PER_MENIT = int(os.getenv("FINE_PER_MINUTE", "1000"))
+DEFAULT_ADMIN_PASSWORD = os.getenv("DEFAULT_ADMIN_PASSWORD", "admin123")
+ADMIN_FACE_THRESHOLD = float(os.getenv("ADMIN_FACE_THRESHOLD", "0.65"))
+CROSS_ROLE_FACE_THRESHOLD = float(
+    os.getenv("CROSS_ROLE_FACE_THRESHOLD", str(ADMIN_FACE_THRESHOLD))
+)
+
 APP_TZ_OFFSET = int(os.getenv("APP_TIMEZONE_OFFSET_HOURS", "7"))
 APP_TZ = timezone(timedelta(hours=APP_TZ_OFFSET))
 
@@ -38,24 +48,41 @@ def now_local() -> datetime:
   return datetime.now(APP_TZ).replace(tzinfo=None)
 
 
-@app.get("/")
+def _parse_to_local_naive(iso_str: str) -> datetime:
+  """Mengonversi string ISO (dengan/tanpa Z atau offset) ke datetime lokal tanpa tzinfo."""
+  cleaned = iso_str.strip()
+  if cleaned.endswith("Z"):
+    cleaned = cleaned[:-1] + "+00:00"
+  dt = datetime.fromisoformat(cleaned)
+  if dt.tzinfo is not None:
+    dt = dt.astimezone(APP_TZ).replace(tzinfo=None)
+  return dt
+
+
+def format_rupiah(nominal: int) -> str:
+  return f"Rp{int(nominal):,}".replace(",", ".")
+
+
+# ==========================================
+# HEALTH CHECK
+# ==========================================
+@app.get("/", tags=["Health"])
 def root_health():
-  return {"status": "ok", "service": "Visura Library API", "version": "1.0.0"}
+  return {"status": "ok", "service": "Visura Library API", "version": "1.2.0"}
 
 
-@app.get("/health")
+@app.get("/health", tags=["Health"])
 def health_check():
   if db is None:
     raise HTTPException(status_code=503, detail="Firestore belum siap")
   return {
       "status": "ok",
       "database": "firestore",
+      "loan_due_minutes": DEFAULT_DURASI_PINJAM_MENIT,
+      "fine_per_minute": DENDA_PER_MENIT,
+      "cross_role_face_threshold": CROSS_ROLE_FACE_THRESHOLD,
       "timestamp": now_local().isoformat(timespec="seconds"),
   }
-
-# Konfigurasi SMTP Email (Isi dengan email & App Password Gmail jika ingin kirim OTP via email)
-SMTP_EMAIL = os.getenv("SMTP_EMAIL", "")
-SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "")
 
 
 # ==========================================
@@ -66,6 +93,9 @@ class BorrowedBook(BaseModel):
   judul: str
   borrowed_at: str
   due_at: str
+  denda_lunas: bool = False
+  denda_dibayar: int = 0
+  denda_dibayar_at: Optional[str] = None
 
 
 class BorrowBookRequest(BaseModel):
@@ -88,6 +118,7 @@ class MemberModel(BaseModel):
   embeddings: Optional[List[List[float]]] = None
   kekurangan_iuran: Optional[str] = "0"
   tagihan: Optional[str] = "2.000,00"
+  is_inside: bool = False
   borrowed_books: List[BorrowedBook] = []
   tanggal_berakhir_langganan: Optional[str] = None
 
@@ -95,6 +126,13 @@ class MemberModel(BaseModel):
 class RenewSubscriptionRequest(BaseModel):
   nominal_bayar: int = 0
   metode_pembayaran: Optional[str] = ""
+
+
+class PayFineRequest(BaseModel):
+  member_id: str
+  kode_buku: Optional[str] = None
+  nominal_bayar: Optional[int] = None
+  metode_pembayaran: Optional[str] = "Tunai"
 
 
 class BookModel(BaseModel):
@@ -109,110 +147,305 @@ class BookModel(BaseModel):
 
 class FaceScanRequest(BaseModel):
   npm: str
-  nama: str
+  nama: Optional[str] = ""
   foto: Optional[str] = ""
 
 
 class AdminRegisterRequest(BaseModel):
   username: str
-  email: str
-  nama: str
-  password: str
+  foto: str
+  password: Optional[str] = None
+  password_switch: bool = False
+  face_embedding: Optional[List[float]] = None
+  embedding: Optional[List[float]] = None
+  embeddings: Optional[List[List[float]]] = None
 
 
 class AdminLoginRequest(BaseModel):
-  username: str
   password: str
 
 
-class ForgotPasswordRequest(BaseModel):
-  email: str
+class AdminPasswordSwitchRequest(BaseModel):
+  current_password: str
+  password_switch: bool = True
+  new_password: Optional[str] = None
+  username: Optional[str] = None
+  admin_id: Optional[str] = None
 
 
-class ResetPasswordRequest(BaseModel):
-  email: str
-  reset_code: str
-  new_password: str
+class AdminFaceLoginRequest(BaseModel):
+  admin_id: Optional[str] = None
+  embedding: Optional[List[float]] = None
+  face_embedding: Optional[List[float]] = None
+  threshold: Optional[float] = None
 
 
 # ==========================================
 # HELPER FUNCTIONS
 # ==========================================
-def kirim_email_otp(email_tujuan: str, kode_otp: str):
-  """Mengirim kode OTP ke email admin via SMTP Gmail."""
-  if not SMTP_EMAIL or not SMTP_PASSWORD:
-    print(f"[INFO SMTP BELUM DIATUR] OTP untuk {email_tujuan}: {kode_otp}")
-    return
-
-  msg = EmailMessage()
-  msg["Subject"] = "Kode Reset Password Admin - Visura Library"
-  msg["From"] = SMTP_EMAIL
-  msg["To"] = email_tujuan
-  msg.set_content(
-      f"Halo Admin,\n\nKode verifikasi reset password Anda adalah: {kode_otp}\n"
-      "Jangan bagikan kode ini kepada siapa pun."
-  )
-
-  with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp:
-    smtp.login(SMTP_EMAIL, SMTP_PASSWORD)
-    smtp.send_message(msg)
-
-
-def _encode_member_for_firestore(data: dict) -> dict:
+def _encode_biometrics_for_firestore(data: dict) -> dict:
   """Menghindari nested array di Firestore dan menjaga konsistensi field biometrik."""
   payload = dict(data)
+  has_biometric = False
+
   if "embeddings" in payload:
     raw_embs = payload.pop("embeddings")
     if isinstance(raw_embs, list):
       encoded_angles = [
           {"v": [float(x) for x in vec]}
           for vec in raw_embs
-          if isinstance(vec, list)
+          if isinstance(vec, list) and len(vec) > 0
       ]
       if encoded_angles:
         payload["embeddings_angles"] = encoded_angles
+        has_biometric = True
 
-  if payload.get("face_embedding") is None:
+  face_emb = payload.get("face_embedding")
+  emb = payload.get("embedding")
+
+  if not isinstance(face_emb, list) or len(face_emb) == 0:
     payload.pop("face_embedding", None)
-  if payload.get("embedding") is None:
-    payload.pop("embedding", None)
+    face_emb = None
+  else:
+    payload["face_embedding"] = [float(x) for x in face_emb]
+    has_biometric = True
 
-  if "face_embedding" not in payload and isinstance(
-      payload.get("embedding"), list
-  ):
-    payload["face_embedding"] = payload["embedding"]
-  elif "embedding" not in payload and isinstance(
-      payload.get("face_embedding"), list
-  ):
+  if not isinstance(emb, list) or len(emb) == 0:
+    payload.pop("embedding", None)
+    emb = None
+  else:
+    payload["embedding"] = [float(x) for x in emb]
+    has_biometric = True
+
+  if face_emb is not None and emb is None:
     payload["embedding"] = payload["face_embedding"]
+  elif emb is not None and face_emb is None:
+    payload["face_embedding"] = payload["embedding"]
+
+  if has_biometric:
+    payload["biometrik_terdaftar"] = True
 
   return payload
 
 
-def _decode_member_from_firestore(data: dict) -> dict:
+def _decode_biometrics_from_firestore(data: dict) -> dict:
   """Mengembalikan format embeddings multi-sudut dari Firestore ke klien Flutter."""
-  angles = data.pop("embeddings_angles", None)
-  if isinstance(angles, list) and "embeddings" not in data:
-    data["embeddings"] = [
+  result = dict(data or {})
+  angles = result.pop("embeddings_angles", None)
+  if isinstance(angles, list) and "embeddings" not in result:
+    result["embeddings"] = [
         item["v"]
         for item in angles
         if isinstance(item, dict) and isinstance(item.get("v"), list)
     ]
 
   if (
-      "face_embedding" in data
-      and isinstance(data["face_embedding"], list)
-      and "embedding" not in data
+      isinstance(result.get("face_embedding"), list)
+      and "embedding" not in result
   ):
-    data["embedding"] = data["face_embedding"]
+    result["embedding"] = result["face_embedding"]
   elif (
-      "embedding" in data
-      and isinstance(data["embedding"], list)
-      and "face_embedding" not in data
+      isinstance(result.get("embedding"), list)
+      and "face_embedding" not in result
   ):
-    data["face_embedding"] = data["embedding"]
+    result["face_embedding"] = result["embedding"]
 
-  return data
+  return result
+
+
+def _public_admin_dict(
+    doc_id: str, data: dict, include_biometrics: bool = False
+) -> dict:
+  decoded = _decode_biometrics_from_firestore(data or {})
+  decoded.pop("password", None)
+  decoded.pop("reset_code", None)
+  decoded["id"] = doc_id
+  decoded["username"] = str(decoded.get("username", "")).strip()
+  decoded["foto"] = decoded.get("foto", "") or ""
+  decoded["password_switch"] = bool(decoded.get("password_switch", False))
+  decoded["is_default_password"] = bool(
+      decoded.get("is_default_password", not decoded["password_switch"])
+  )
+  decoded.setdefault("nama", decoded["username"])
+  decoded.setdefault("biometrik_terdaftar", False)
+  decoded.setdefault("password_updated_at", None)
+  if not include_biometrics:
+    decoded.pop("face_embedding", None)
+    decoded.pop("embedding", None)
+    decoded.pop("embeddings", None)
+  return decoded
+
+
+def _cosine_similarity(
+    vec_a: List[float], vec_b: List[float]
+) -> Optional[float]:
+  if not vec_a or not vec_b or len(vec_a) != len(vec_b):
+    return None
+  dot = sum(a * b for a, b in zip(vec_a, vec_b))
+  norm_a = math.sqrt(sum(a * a for a in vec_a))
+  norm_b = math.sqrt(sum(b * b for b in vec_b))
+  if norm_a == 0.0 or norm_b == 0.0:
+    return None
+  return dot / (norm_a * norm_b)
+
+
+def _extract_candidate_embeddings(decoded_data: dict) -> List[List[float]]:
+  candidates: List[List[float]] = []
+  for key in ("face_embedding", "embedding"):
+    vec = decoded_data.get(key)
+    if isinstance(vec, list) and len(vec) > 0:
+      candidates.append([float(x) for x in vec])
+  raw_embs = decoded_data.get("embeddings")
+  if isinstance(raw_embs, list):
+    for vec in raw_embs:
+      if isinstance(vec, list) and len(vec) > 0:
+        candidates.append([float(x) for x in vec])
+  return candidates
+
+
+def _max_embedding_similarity(
+    query_embs: List[List[float]], stored_embs: List[List[float]]
+) -> float:
+  best = -1.0
+  for q in query_embs:
+    for s in stored_embs:
+      score = _cosine_similarity(q, s)
+      if score is not None and score > best:
+        best = score
+  return best
+
+
+def _is_same_photo(foto_a: str, foto_b: str) -> bool:
+  a = (foto_a or "").strip()
+  b = (foto_b or "").strip()
+  return bool(a and b and a == b)
+
+
+def _check_conflict_with_members(
+    username: str,
+    foto: str,
+    candidate_embeddings: List[List[float]],
+    member_docs: Optional[list] = None,
+):
+  """Menolak pendaftaran admin jika identitas, foto, atau wajah sudah terdaftar sebagai mahasiswa."""
+  uname_lower = username.strip().lower()
+  docs = (
+      member_docs
+      if member_docs is not None
+      else list(db.collection("members").stream())
+  )
+  for doc in docs:
+    m = _decode_biometrics_from_firestore(doc.to_dict() or {})
+    m_nama = str(m.get("nama", "")).strip()
+    m_npm = str(m.get("npm", "")).strip()
+    m_labels = {x.lower() for x in (m_nama, m_npm) if x}
+
+    if uname_lower and uname_lower in m_labels:
+      raise HTTPException(
+          status_code=409,
+          detail=(
+              f"Identitas '{username.strip()}' sudah terdaftar sebagai"
+              f" mahasiswa ({m_nama} / NPM: {m_npm}). Mahasiswa tidak dapat"
+              " mendaftar sebagai admin."
+          ),
+      )
+
+    if candidate_embeddings:
+      member_embs = _extract_candidate_embeddings(m)
+      best_score = _max_embedding_similarity(candidate_embeddings, member_embs)
+      if best_score >= CROSS_ROLE_FACE_THRESHOLD:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Wajah ini sudah terdaftar sebagai mahasiswa ({m_nama} / NPM:"
+                f" {m_npm}, kemiripan: {best_score:.4f}). Mahasiswa tidak"
+                " dapat mendaftar sebagai admin."
+            ),
+        )
+
+    if _is_same_photo(foto, m.get("foto", "")):
+      raise HTTPException(
+          status_code=409,
+          detail=(
+              f"Foto wajah ini sudah terdaftar sebagai mahasiswa ({m_nama} /"
+              f" NPM: {m_npm}). Mahasiswa tidak dapat mendaftar sebagai admin."
+          ),
+      )
+
+
+def _check_conflict_with_admins(
+    nama: str,
+    npm: str,
+    foto: str,
+    candidate_embeddings: List[List[float]],
+    admin_docs: Optional[list] = None,
+):
+  """Menolak pendaftaran/pembaruan mahasiswa jika identitas, foto, atau wajah sudah terdaftar sebagai admin."""
+  nama_lower = nama.strip().lower()
+  npm_lower = npm.strip().lower()
+  docs = (
+      admin_docs
+      if admin_docs is not None
+      else list(db.collection("admins").stream())
+  )
+  for doc in docs:
+    a = _decode_biometrics_from_firestore(doc.to_dict() or {})
+    a_uname = str(a.get("username", "")).strip()
+    a_nama = str(a.get("nama", "")).strip()
+    a_labels = {x.lower() for x in (a_uname, a_nama) if x}
+
+    if (nama_lower and nama_lower in a_labels) or (
+        npm_lower and npm_lower in a_labels
+    ):
+      raise HTTPException(
+          status_code=409,
+          detail=(
+              f"Identitas ini sudah terdaftar sebagai admin ('{a_uname}')."
+              " Admin tidak dapat mendaftar sebagai mahasiswa."
+          ),
+      )
+
+    if candidate_embeddings:
+      admin_embs = _extract_candidate_embeddings(a)
+      best_score = _max_embedding_similarity(candidate_embeddings, admin_embs)
+      if best_score >= CROSS_ROLE_FACE_THRESHOLD:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Wajah ini sudah terdaftar sebagai admin ('{a_uname}',"
+                f" kemiripan: {best_score:.4f}). Admin tidak dapat mendaftar"
+                " sebagai mahasiswa."
+            ),
+        )
+
+    if _is_same_photo(foto, a.get("foto", "")):
+      raise HTTPException(
+          status_code=409,
+          detail=(
+              f"Foto wajah ini sudah terdaftar sebagai admin ('{a_uname}')."
+              " Admin tidak dapat mendaftar sebagai mahasiswa."
+          ),
+      )
+
+
+def _is_password_used_by_other_admin(
+    plain_password: str,
+    exclude_doc_id: Optional[str] = None,
+    admin_docs: Optional[list] = None,
+) -> bool:
+  docs = (
+      admin_docs
+      if admin_docs is not None
+      else list(db.collection("admins").stream())
+  )
+  for doc in docs:
+    if exclude_doc_id and doc.id == exclude_doc_id:
+      continue
+    d = doc.to_dict() or {}
+    stored_hash = d.get("password", "")
+    if stored_hash and check_password_hash(stored_hash, plain_password):
+      return True
+  return False
 
 
 def cek_dan_update_status_langganan(doc_id: str, data: dict) -> dict:
@@ -221,7 +454,7 @@ def cek_dan_update_status_langganan(doc_id: str, data: dict) -> dict:
   if tgl_berakhir_str:
     try:
       tgl_berakhir = datetime.strptime(tgl_berakhir_str, "%Y-%m-%d").date()
-      if now_local().date() > tgl_berakhir and data.get("lunas", True):
+      if now_local().date() > tgl_berakhir and data.get("lunas", False):
         data["lunas"] = False
         data["kekurangan_iuran"] = "2.000,00"
         db.collection("members").document(doc_id).update({
@@ -233,84 +466,259 @@ def cek_dan_update_status_langganan(doc_id: str, data: dict) -> dict:
   return data
 
 
+def _get_latest_log_is_inside(clean_npm: str) -> bool:
+  """Fallback untuk membaca status hadir dari visitor_logs (tanpa composite index)."""
+  if not clean_npm:
+    return False
+  member_logs = (
+      db.collection("visitor_logs").where("npm", "==", clean_npm).stream()
+  )
+  latest_log = None
+  latest_key = (False, 0.0)
+  for doc in member_logs:
+    log_dict = doc.to_dict() or {}
+    ts = log_dict.get("timestamp")
+    key = (
+        ts is not None,
+        ts.timestamp() if hasattr(ts, "timestamp") else 0.0,
+    )
+    if latest_log is None or key > latest_key:
+      latest_log = log_dict
+      latest_key = key
+
+  if latest_log is None:
+    return False
+  last_aksi = str(latest_log.get("aksi", "")).strip().lower()
+  return last_aksi in ["mengunjungi", "masuk"]
+
+
+def _get_member_inside_status(member_data: dict) -> bool:
+  if isinstance(member_data.get("is_inside"), bool):
+    return member_data["is_inside"]
+  return _get_latest_log_is_inside(str(member_data.get("npm", "")).strip())
+
+
 def format_durasi(delta: timedelta) -> str:
-  """Mengubah selisih waktu menjadi teks hari, jam, atau menit."""
-  total_detik = int(delta.total_seconds())
+  """Mengubah selisih waktu menjadi teks hari, jam, menit, atau detik."""
+  total_detik = max(0, int(delta.total_seconds()))
   hari = total_detik // 86400
   jam = (total_detik % 86400) // 3600
   menit = (total_detik % 3600) // 60
+  detik = total_detik % 60
 
   if hari > 0:
     return f"{hari} hari {jam} jam" if jam > 0 else f"{hari} hari"
-  elif jam > 0:
+  if jam > 0:
     return f"{jam} jam {menit} mnt" if menit > 0 else f"{jam} jam"
-  else:
-    return f"{max(1, menit)} mnt"
+  if menit > 0:
+    return f"{menit} mnt {detik} dtk" if detik > 0 else f"{menit} mnt"
+  return f"{detik} dtk"
 
 
 def check_due_status(book_data: dict) -> Dict[str, Any]:
-  """Mengecek apakah waktu sekarang sudah melewati tanggal & jam due_at."""
+  """Mengecek status tenggat buku dan menghitung denda keterlambatan per menit."""
   due_at_str = book_data.get("due_at")
   borrowed_at_str = book_data.get("borrowed_at")
+  denda_lunas = bool(book_data.get("denda_lunas", False))
+  denda_dibayar = int(book_data.get("denda_dibayar", 0) or 0)
 
   try:
     if due_at_str:
-      batas_kembali = datetime.fromisoformat(due_at_str.replace("Z", ""))
+      batas_kembali = _parse_to_local_naive(due_at_str)
     elif borrowed_at_str:
-      borrowed_at = datetime.fromisoformat(borrowed_at_str.replace("Z", ""))
-      batas_kembali = borrowed_at + timedelta(days=DEFAULT_DURASI_PINJAM_HARI)
+      borrowed_at = _parse_to_local_naive(borrowed_at_str)
+      batas_kembali = borrowed_at + timedelta(
+          minutes=DEFAULT_DURASI_PINJAM_MENIT
+      )
     else:
-      return {"isOverdue": False, "text": "-", "due_at": None}
+      return {
+          "isOverdue": False,
+          "text": "-",
+          "due_at": None,
+          "menit_terlambat": 0,
+          "denda_terhitung": 0,
+          "denda": 0,
+          "denda_lunas": denda_lunas,
+          "denda_dibayar": denda_dibayar,
+      }
 
     sekarang = now_local()
+    due_iso = batas_kembali.isoformat(timespec="seconds")
 
     if sekarang > batas_kembali:
       selisih = sekarang - batas_kembali
+      total_detik_telat = max(1, int(selisih.total_seconds()))
+      menit_terlambat = math.ceil(total_detik_telat / 60)
+      denda_terhitung = menit_terlambat * DENDA_PER_MENIT
+      denda_tagihan = 0 if denda_lunas else denda_terhitung
+      status_text = (
+          f"Terlambat ({format_durasi(selisih)}) - Denda Lunas"
+          if denda_lunas
+          else (
+              f"Terlambat ({format_durasi(selisih)}) -"
+              f" Denda {format_rupiah(denda_tagihan)}"
+          )
+      )
       return {
           "isOverdue": True,
-          "text": f"Terlambat ({format_durasi(selisih)})",
-          "due_at": batas_kembali.isoformat(timespec="seconds"),
+          "text": status_text,
+          "due_at": due_iso,
+          "menit_terlambat": menit_terlambat,
+          "denda_terhitung": denda_terhitung,
+          "denda": denda_tagihan,
+          "denda_lunas": denda_lunas,
+          "denda_dibayar": denda_dibayar,
       }
     else:
       sisa = batas_kembali - sekarang
       return {
           "isOverdue": False,
           "text": f"Sisa {format_durasi(sisa)}",
-          "due_at": batas_kembali.isoformat(timespec="seconds"),
+          "due_at": due_iso,
+          "menit_terlambat": 0,
+          "denda_terhitung": 0,
+          "denda": 0,
+          "denda_lunas": False,
+          "denda_dibayar": denda_dibayar,
       }
   except Exception:
-    return {"isOverdue": False, "text": "-", "due_at": due_at_str}
+    return {
+        "isOverdue": False,
+        "text": "-",
+        "due_at": due_at_str,
+        "menit_terlambat": 0,
+        "denda_terhitung": 0,
+        "denda": 0,
+        "denda_lunas": denda_lunas,
+        "denda_dibayar": denda_dibayar,
+    }
+
+
+def _decorate_borrowed_books(borrowed_books: list):
+  """Memperkaya daftar buku pinjaman dengan status tenggat & total denda belum lunas."""
+  evaluated_books = []
+  total_denda = 0
+  for b in borrowed_books:
+    due_info = check_due_status(b)
+    b_copy = dict(b)
+    b_copy["due_at"] = due_info["due_at"]
+    b_copy["isOverdue"] = due_info["isOverdue"]
+    b_copy["status_tenggat"] = due_info["text"]
+    b_copy["menit_terlambat"] = due_info["menit_terlambat"]
+    b_copy["denda_terhitung"] = due_info["denda_terhitung"]
+    b_copy["denda"] = due_info["denda"]
+    b_copy["denda_lunas"] = due_info["denda_lunas"]
+    b_copy["denda_dibayar"] = due_info["denda_dibayar"]
+    total_denda += due_info["denda"]
+    evaluated_books.append(b_copy)
+  return evaluated_books, total_denda
 
 
 # ==========================================
-# 1. ENDPOINT AUTENTIKASI ADMIN
+# 1. ENDPOINT AUTENTIKASI ADMIN (FACE SCAN / PASSWORD SAJA)
 # ==========================================
-@app.post("/admin/register")
-def register_admin(admin: AdminRegisterRequest):
+@app.get("/admins", response_model=List[Dict[str, Any]], tags=["Admin Auth"])
+def get_admins():
+  """Daftar admin beserta username, foto, status password_switch, dan embedding wajah (tanpa password)."""
   try:
-    existing_user = (
-        db.collection("admins").where("username", "==", admin.username).get()
-    )
-    existing_email = (
-        db.collection("admins").where("email", "==", admin.email).get()
-    )
-    if len(existing_user) > 0 or len(existing_email) > 0:
+    docs = db.collection("admins").stream()
+    return [
+        _public_admin_dict(doc.id, doc.to_dict() or {}, include_biometrics=True)
+        for doc in docs
+    ]
+  except Exception as e:
+    raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/admin/register", tags=["Admin Auth"])
+def register_admin(admin: AdminRegisterRequest):
+  """Daftar admin: 1 username unik (tetap disimpan) & 1 foto wajah. Ditolak jika sudah terdaftar sebagai mahasiswa."""
+  try:
+    username_clean = admin.username.strip()
+    foto_clean = admin.foto.strip()
+    if not username_clean:
+      raise HTTPException(status_code=400, detail="Username admin wajib diisi")
+    if not foto_clean:
       raise HTTPException(
-          status_code=400, detail="Username atau Email sudah terdaftar"
+          status_code=400, detail="Foto wajah admin wajib diisi"
       )
 
-    doc_ref = db.collection("admins").document()
-    doc_ref.set({
-        "username": admin.username,
-        "email": admin.email,
-        "nama": admin.nama,
-        "password": generate_password_hash(admin.password),
-        "reset_code": None,
+    candidate_embs = _extract_candidate_embeddings({
+        "face_embedding": admin.face_embedding,
+        "embedding": admin.embedding,
+        "embeddings": admin.embeddings,
     })
+
+    # Cek saling eksklusif: mahasiswa tidak bisa daftar sebagai admin
+    _check_conflict_with_members(
+        username=username_clean,
+        foto=foto_clean,
+        candidate_embeddings=candidate_embs,
+    )
+
+    all_admins = list(db.collection("admins").stream())
+    for doc in all_admins:
+      existing = doc.to_dict() or {}
+      if (
+          str(existing.get("username", "")).strip().lower()
+          == username_clean.lower()
+      ):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Username '{username_clean}' sudah terdaftar",
+        )
+
+    raw_password = (admin.password or "").strip()
+    if raw_password and raw_password != DEFAULT_ADMIN_PASSWORD:
+      if _is_password_used_by_other_admin(raw_password, admin_docs=all_admins):
+        raise HTTPException(
+            status_code=400,
+            detail="Password sudah dipakai admin lain. Gunakan password berbeda.",
+        )
+      final_password = raw_password
+      password_switch = True
+      is_default_password = False
+    else:
+      if admin.password_switch:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Isi password baru yang berbeda dari password default saat"
+                " password_switch aktif."
+            ),
+        )
+      final_password = DEFAULT_ADMIN_PASSWORD
+      password_switch = False
+      is_default_password = True
+
+    now_iso = now_local().isoformat(timespec="seconds")
+    raw_payload = {
+        "username": username_clean,
+        "nama": username_clean,
+        "foto": foto_clean,
+        "password": generate_password_hash(final_password),
+        "password_switch": password_switch,
+        "is_default_password": is_default_password,
+        "password_updated_at": now_iso,
+        "biometrik_terdaftar": False,
+        "face_embedding": admin.face_embedding,
+        "embedding": admin.embedding,
+        "embeddings": admin.embeddings,
+        "created_at": now_iso,
+    }
+    payload = _encode_biometrics_for_firestore(raw_payload)
+
+    doc_ref = db.collection("admins").document()
+    doc_ref.set(payload)
     return {
         "status": "success",
         "id": doc_ref.id,
-        "message": "Akun admin berhasil dibuat",
+        "message": (
+            "Akun admin berhasil didaftarkan (password pribadi)"
+            if password_switch
+            else "Akun admin berhasil didaftarkan (masih password default)"
+        ),
+        "admin": _public_admin_dict(doc_ref.id, payload),
     }
   except HTTPException:
     raise
@@ -318,37 +726,39 @@ def register_admin(admin: AdminRegisterRequest):
     raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/admin/login")
+@app.post("/admin/login", tags=["Admin Auth"])
 def login_admin(login_data: AdminLoginRequest):
+  """Login admin menggunakan password saja (tanpa username). Username tetap disimpan & ikut dikembalikan."""
   try:
-    docs = (
-        db.collection("admins")
-        .where("username", "==", login_data.username)
-        .get()
-    )
-    if len(docs) == 0:
-      docs = (
-          db.collection("admins")
-          .where("email", "==", login_data.username)
-          .get()
-      )
-    if len(docs) == 0:
-      raise HTTPException(status_code=401, detail="Akun admin tidak ditemukan")
+    if not login_data.password:
+      raise HTTPException(status_code=400, detail="Password wajib diisi")
 
-    admin_doc = docs[0]
-    admin_dict = admin_doc.to_dict()
-    if not check_password_hash(admin_dict["password"], login_data.password):
+    matched = []
+    for doc in db.collection("admins").stream():
+      d = doc.to_dict() or {}
+      stored_hash = d.get("password", "")
+      if stored_hash and check_password_hash(stored_hash, login_data.password):
+        matched.append((doc, d))
+
+    if len(matched) == 0:
       raise HTTPException(status_code=401, detail="Password salah")
+    if len(matched) > 1:
+      raise HTTPException(
+          status_code=409,
+          detail=(
+              "Password ini masih digunakan oleh lebih dari satu admin"
+              " (password default). Silakan login menggunakan scan wajah lalu"
+              " ubah password lewat password switch."
+          ),
+      )
 
+    admin_doc, admin_dict = matched[0]
+    public_admin = _public_admin_dict(admin_doc.id, admin_dict)
     return {
         "status": "success",
-        "message": "Login berhasil",
-        "admin": {
-            "id": admin_doc.id,
-            "username": admin_dict["username"],
-            "email": admin_dict["email"],
-            "nama": admin_dict["nama"],
-        },
+        "message": "Login admin berhasil",
+        "need_password_change": public_admin["is_default_password"],
+        "admin": public_admin,
     }
   except HTTPException:
     raise
@@ -356,24 +766,64 @@ def login_admin(login_data: AdminLoginRequest):
     raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/admin/forgot-password")
-def forgot_password(req: ForgotPasswordRequest):
+@app.post("/admin/login-face", tags=["Admin Auth"])
+def login_admin_face(req: AdminFaceLoginRequest):
+  """Login admin menggunakan scan wajah (kirim vektor embedding atau admin_id terverifikasi)."""
   try:
-    docs = db.collection("admins").where("email", "==", req.email).get()
-    if len(docs) == 0:
-      raise HTTPException(status_code=404, detail="Email tidak terdaftar")
+    if req.admin_id and req.admin_id.strip():
+      doc_ref = db.collection("admins").document(req.admin_id.strip())
+      doc = doc_ref.get()
+      if not doc.exists:
+        raise HTTPException(status_code=404, detail="Admin tidak ditemukan")
+      public_admin = _public_admin_dict(doc.id, doc.to_dict() or {})
+      return {
+          "status": "success",
+          "message": "Login wajah admin berhasil",
+          "need_password_change": public_admin["is_default_password"],
+          "admin": public_admin,
+      }
 
-    admin_doc = docs[0]
-    kode_otp = str(random.randint(100000, 999999))
-    db.collection("admins").document(admin_doc.id).update(
-        {"reset_code": kode_otp}
+    query_vec = req.embedding or req.face_embedding
+    if not query_vec:
+      raise HTTPException(
+          status_code=400,
+          detail="Kirimkan embedding/face_embedding atau admin_id",
+      )
+
+    used_threshold = (
+        req.threshold if req.threshold is not None else ADMIN_FACE_THRESHOLD
     )
+    query_floats = [float(x) for x in query_vec]
 
-    kirim_email_otp(req.email, kode_otp)
+    best_doc_id = None
+    best_data = None
+    best_score = -1.0
 
+    for doc in db.collection("admins").stream():
+      decoded = _decode_biometrics_from_firestore(doc.to_dict() or {})
+      candidates = _extract_candidate_embeddings(decoded)
+      score = _max_embedding_similarity([query_floats], candidates)
+      if score > best_score:
+        best_score = score
+        best_doc_id = doc.id
+        best_data = decoded
+
+    if best_doc_id is None or best_data is None or best_score < used_threshold:
+      raise HTTPException(
+          status_code=401,
+          detail=(
+              f"Wajah admin tidak dikenali (skor tertinggi: {best_score:.4f},"
+              f" ambang: {used_threshold})"
+          ),
+      )
+
+    public_admin = _public_admin_dict(best_doc_id, best_data)
     return {
         "status": "success",
-        "message": "Kode verifikasi telah dikirim ke email Anda",
+        "message": "Login wajah admin berhasil",
+        "similarity": round(best_score, 4),
+        "need_password_change": public_admin["is_default_password"],
+        "admin": public_admin,
     }
   except HTTPException:
     raise
@@ -381,29 +831,108 @@ def forgot_password(req: ForgotPasswordRequest):
     raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/admin/reset-password")
-def reset_password(req: ResetPasswordRequest):
+@app.put("/admin/password-switch", tags=["Admin Auth"])
+def switch_admin_password(req: AdminPasswordSwitchRequest):
+  """Toggle password switch: True = ubah ke password pribadi unik, False = reset ke password default."""
   try:
-    docs = db.collection("admins").where("email", "==", req.email).get()
-    if len(docs) == 0:
-      raise HTTPException(status_code=404, detail="Email tidak ditemukan")
+    admin_id_clean = (req.admin_id or "").strip()
+    username_clean = (req.username or "").strip()
+    if not admin_id_clean and not username_clean:
+      raise HTTPException(
+          status_code=400, detail="Isi admin_id atau username admin"
+      )
 
-    admin_doc = docs[0]
-    admin_dict = admin_doc.to_dict()
-    if (
-        not admin_dict.get("reset_code")
-        or admin_dict.get("reset_code") != req.reset_code
+    all_docs = list(db.collection("admins").stream())
+    target_doc = None
+    target_data = None
+    for doc in all_docs:
+      d = doc.to_dict() or {}
+      if admin_id_clean and doc.id == admin_id_clean:
+        target_doc = doc
+        target_data = d
+        break
+      if (
+          username_clean
+          and str(d.get("username", "")).strip().lower()
+          == username_clean.lower()
+      ):
+        target_doc = doc
+        target_data = d
+        break
+
+    if target_doc is None or target_data is None:
+      raise HTTPException(status_code=404, detail="Admin tidak ditemukan")
+
+    stored_hash = target_data.get("password", "")
+    if not stored_hash or not check_password_hash(
+        stored_hash, req.current_password
     ):
-      raise HTTPException(status_code=400, detail="Kode verifikasi salah")
+      raise HTTPException(status_code=401, detail="Password saat ini salah")
 
-    db.collection("admins").document(admin_doc.id).update({
-        "password": generate_password_hash(req.new_password),
-        "reset_code": None,
-    })
+    now_iso = now_local().isoformat(timespec="seconds")
+
+    if req.password_switch:
+      new_pw = (req.new_password or "").strip()
+      if not new_pw:
+        raise HTTPException(
+            status_code=400,
+            detail="new_password wajib diisi saat password_switch diaktifkan",
+        )
+      if new_pw == DEFAULT_ADMIN_PASSWORD:
+        raise HTTPException(
+            status_code=400,
+            detail="Password baru tidak boleh sama dengan password default",
+        )
+      if check_password_hash(stored_hash, new_pw):
+        raise HTTPException(
+            status_code=400,
+            detail="Password baru harus berbeda dari password saat ini",
+        )
+      if _is_password_used_by_other_admin(
+          new_pw, exclude_doc_id=target_doc.id, admin_docs=all_docs
+      ):
+        raise HTTPException(
+            status_code=400,
+            detail="Password sudah digunakan admin lain. Pilih password berbeda.",
+        )
+
+      update_fields = {
+          "password": generate_password_hash(new_pw),
+          "password_switch": True,
+          "is_default_password": False,
+          "password_updated_at": now_iso,
+      }
+      msg = "Password berhasil diubah ke password pribadi"
+    else:
+      update_fields = {
+          "password": generate_password_hash(DEFAULT_ADMIN_PASSWORD),
+          "password_switch": False,
+          "is_default_password": True,
+          "password_updated_at": now_iso,
+      }
+      msg = "Password dikembalikan ke password default"
+
+    db.collection("admins").document(target_doc.id).update(update_fields)
+    merged = {**target_data, **update_fields}
     return {
         "status": "success",
-        "message": "Password berhasil diperbarui. Silakan login kembali.",
+        "message": msg,
+        "admin": _public_admin_dict(target_doc.id, merged),
     }
+  except HTTPException:
+    raise
+  except Exception as e:
+    raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.delete("/admins/{admin_id}", tags=["Admin Auth"])
+def delete_admin(admin_id: str):
+  try:
+    doc_ref = db.collection("admins").document(admin_id)
+    if not doc_ref.get().exists:
+      raise HTTPException(status_code=404, detail="Admin tidak ditemukan")
+    doc_ref.delete()
+    return {"status": "success", "message": "Admin berhasil dihapus"}
   except HTTPException:
     raise
   except Exception as e:
@@ -413,25 +942,26 @@ def reset_password(req: ResetPasswordRequest):
 # ==========================================
 # 2. ENDPOINT MANAJEMEN ANGGOTA & LANGGANAN
 # ==========================================
-@app.get("/members", response_model=List[Dict[str, Any]])
+@app.get("/members", response_model=List[Dict[str, Any]], tags=["Members"])
 def get_members():
   try:
     docs = db.collection("members").stream()
     result = []
     for doc in docs:
-      data = _decode_member_from_firestore(doc.to_dict() or {})
+      data = _decode_biometrics_from_firestore(doc.to_dict() or {})
       data["id"] = doc.id
       data = cek_dan_update_status_langganan(doc.id, data)
 
-      evaluated_books = []
-      for b in data.get("borrowed_books", []):
-        due_info = check_due_status(b)
-        b_copy = dict(b)
-        b_copy["due_at"] = due_info["due_at"]
-        b_copy["isOverdue"] = due_info["isOverdue"]
-        b_copy["status_tenggat"] = due_info["text"]
-        evaluated_books.append(b_copy)
+      is_inside = _get_member_inside_status(data)
+      data["is_inside"] = is_inside
+      data["status_kehadiran"] = "Masuk" if is_inside else "Keluar"
+
+      evaluated_books, total_denda = _decorate_borrowed_books(
+          data.get("borrowed_books", [])
+      )
       data["borrowed_books"] = evaluated_books
+      data["total_denda"] = total_denda
+      data["has_unpaid_fine"] = total_denda > 0
 
       result.append(data)
     return result
@@ -439,40 +969,74 @@ def get_members():
     raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/members")
+@app.post("/members", tags=["Members"])
 def add_member(member: MemberModel):
+  """Daftar mahasiswa. Ditolak jika identitas, foto, atau wajah sudah terdaftar sebagai admin."""
   try:
-    hari_ini = now_local().date()
-    tgl_berakhir = hari_ini + timedelta(days=DURASI_SEMESTER_HARI)
+    nama_clean = member.nama.strip()
+    npm_clean = member.npm.strip()
+    foto_clean = (member.foto or "").strip()
 
-    doc_ref = db.collection("members").document()
-    member_data = _encode_member_for_firestore(member.model_dump())
-    member_data["lunas"] = True
-    member_data["kekurangan_iuran"] = "0"
-    member_data["tanggal_berakhir_langganan"] = tgl_berakhir.strftime(
-        "%Y-%m-%d"
+    candidate_embs = _extract_candidate_embeddings({
+        "face_embedding": member.face_embedding,
+        "embedding": member.embedding,
+        "embeddings": member.embeddings,
+    })
+
+    # Cek saling eksklusif: admin tidak bisa daftar sebagai mahasiswa
+    _check_conflict_with_admins(
+        nama=nama_clean,
+        npm=npm_clean,
+        foto=foto_clean,
+        candidate_embeddings=candidate_embs,
     )
+
+    hari_ini = now_local().date()
+    doc_ref = db.collection("members").document()
+    member_data = _encode_biometrics_for_firestore(member.model_dump())
+
+    member_data["nama"] = nama_clean
+    member_data["npm"] = npm_clean
+    member_data["is_inside"] = False
+    member_data["status_kehadiran"] = "Keluar"
+
+    if member.lunas:
+      tgl_berakhir = hari_ini + timedelta(days=DURASI_SEMESTER_HARI)
+      member_data["lunas"] = True
+      member_data["kekurangan_iuran"] = "0"
+      member_data["tanggal_berakhir_langganan"] = tgl_berakhir.strftime(
+          "%Y-%m-%d"
+      )
+      status_msg = (
+          f"Lunas, aktif s/d {member_data['tanggal_berakhir_langganan']}"
+      )
+    else:
+      member_data["lunas"] = False
+      member_data["kekurangan_iuran"] = member.kekurangan_iuran or "2.000,00"
+      member_data["tanggal_berakhir_langganan"] = None
+      status_msg = "Belum lunas iuran"
 
     doc_ref.set(member_data)
     return {
         "status": "success",
         "id": doc_ref.id,
-        "message": (
-            "Anggota berhasil ditambahkan (Lunas, aktif s/d"
-            f" {member_data['tanggal_berakhir_langganan']})"
-        ),
+        "message": f"Anggota berhasil ditambahkan ({status_msg})",
     }
+  except HTTPException:
+    raise
   except Exception as e:
     raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/members/{member_id}/renew")
+@app.post("/members/{member_id}/renew", tags=["Members"])
 def renew_member_subscription(member_id: str, req: RenewSubscriptionRequest):
   try:
     doc_ref = db.collection("members").document(member_id)
-    if not doc_ref.get().exists:
+    doc = doc_ref.get()
+    if not doc.exists:
       raise HTTPException(status_code=404, detail="Anggota tidak ditemukan")
 
+    m_data = doc.to_dict() or {}
     hari_ini = now_local().date()
     tgl_berakhir_baru = hari_ini + timedelta(days=DURASI_SEMESTER_HARI)
 
@@ -486,6 +1050,21 @@ def renew_member_subscription(member_id: str, req: RenewSubscriptionRequest):
       update_payload["metode_pembayaran"] = req.metode_pembayaran
 
     doc_ref.update(update_payload)
+
+    db.collection("payments").add({
+        "jenis": "iuran",
+        "member_id": member_id,
+        "nama": m_data.get("nama", ""),
+        "npm": m_data.get("npm", ""),
+        "nominal_bayar": req.nominal_bayar,
+        "metode_pembayaran": req.metode_pembayaran or "Tunai",
+        "keterangan": (
+            f"Perpanjangan iuran s/d {tgl_berakhir_baru.strftime('%Y-%m-%d')}"
+        ),
+        "paid_at": now_local().isoformat(timespec="seconds"),
+        "timestamp": firestore.SERVER_TIMESTAMP,
+    })
+
     return {
         "status": "success",
         "message": (
@@ -499,7 +1078,7 @@ def renew_member_subscription(member_id: str, req: RenewSubscriptionRequest):
     raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/members/reset-semester")
+@app.post("/members/reset-semester", tags=["Members"])
 def reset_all_semester_subscriptions():
   try:
     docs = db.collection("members").stream()
@@ -518,13 +1097,49 @@ def reset_all_semester_subscriptions():
     raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.put("/members/{member_id}")
+@app.put("/members/{member_id}", tags=["Members"])
 def update_member(member_id: str, member_data: dict):
   try:
     doc_ref = db.collection("members").document(member_id)
     if not doc_ref.get().exists:
       raise HTTPException(status_code=404, detail="Anggota tidak ditemukan")
-    payload = _encode_member_for_firestore(member_data)
+
+    # Jika memperbarui identitas atau biometrik, cek bentrok terhadap data admin
+    has_identity_update = any(
+        k in member_data
+        for k in (
+            "nama",
+            "npm",
+            "foto",
+            "face_embedding",
+            "embedding",
+            "embeddings",
+            "embeddings_angles",
+        )
+    )
+    if has_identity_update:
+      decoded_incoming = _decode_biometrics_from_firestore(dict(member_data))
+      incoming_embs = _extract_candidate_embeddings(decoded_incoming)
+      _check_conflict_with_admins(
+          nama=(
+              str(member_data["nama"])
+              if "nama" in member_data and member_data["nama"] is not None
+              else ""
+          ),
+          npm=(
+              str(member_data["npm"])
+              if "npm" in member_data and member_data["npm"] is not None
+              else ""
+          ),
+          foto=(
+              str(member_data["foto"])
+              if "foto" in member_data and member_data["foto"] is not None
+              else ""
+          ),
+          candidate_embeddings=incoming_embs,
+      )
+
+    payload = _encode_biometrics_for_firestore(member_data)
     if payload:
       doc_ref.update(payload)
     return {"status": "success", "message": "Anggota berhasil diperbarui"}
@@ -534,7 +1149,7 @@ def update_member(member_id: str, member_data: dict):
     raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.delete("/members/{member_id}")
+@app.delete("/members/{member_id}", tags=["Members"])
 def delete_member(member_id: str):
   try:
     doc_ref = db.collection("members").document(member_id)
@@ -551,7 +1166,7 @@ def delete_member(member_id: str):
 # ==========================================
 # 3. ENDPOINT PEMINJAMAN & PENGEMBALIAN BUKU
 # ==========================================
-@app.post("/members/{member_id}/borrow")
+@app.post("/members/{member_id}/borrow", tags=["Books & Loans"])
 def borrow_book_to_member(member_id: str, book: BorrowBookRequest):
   try:
     doc_ref = db.collection("members").document(member_id)
@@ -559,25 +1174,47 @@ def borrow_book_to_member(member_id: str, book: BorrowBookRequest):
     if not doc.exists:
       raise HTTPException(status_code=404, detail="Mahasiswa tidak ditemukan!")
 
-    data = doc.to_dict()
-    borrowed_books = data.get("borrowed_books", [])
+    data = cek_dan_update_status_langganan(member_id, doc.to_dict() or {})
 
+    # Validasi 1: Sudah bayar iuran
+    if not data.get("lunas", False):
+      raise HTTPException(
+          status_code=403,
+          detail=(
+              "Mahasiswa belum membayar iuran semester. Harap lunasi iuran"
+              " terlebih dahulu."
+          ),
+      )
+
+    # Validasi 2: Sudah presensi masuk di Kiosk perpustakaan
+    if not _get_member_inside_status(data):
+      raise HTTPException(
+          status_code=403,
+          detail=(
+              "Mahasiswa belum melakukan presensi masuk di Kiosk perpustakaan."
+          ),
+      )
+
+    borrowed_books = data.get("borrowed_books", [])
     if any(b.get("kode") == book.kode for b in borrowed_books):
       raise HTTPException(
           status_code=400, detail="Mahasiswa ini sedang meminjam buku ini!"
       )
 
     sekarang = now_local()
-    if book.due_at:
-      batas_kembali = datetime.fromisoformat(book.due_at.replace("Z", ""))
+    if book.due_at and book.due_at.strip():
+      batas_kembali = _parse_to_local_naive(book.due_at)
     else:
-      batas_kembali = sekarang + timedelta(days=DEFAULT_DURASI_PINJAM_HARI)
+      batas_kembali = sekarang + timedelta(minutes=DEFAULT_DURASI_PINJAM_MENIT)
 
     new_borrow = {
-        "kode": book.kode,
-        "judul": book.judul,
+        "kode": book.kode.strip(),
+        "judul": book.judul.strip(),
         "borrowed_at": sekarang.isoformat(timespec="seconds"),
         "due_at": batas_kembali.isoformat(timespec="seconds"),
+        "denda_lunas": False,
+        "denda_dibayar": 0,
+        "denda_dibayar_at": None,
     }
 
     borrowed_books.append(new_borrow)
@@ -586,6 +1223,7 @@ def borrow_book_to_member(member_id: str, book: BorrowBookRequest):
         "status": "success",
         "message": (
             f"Buku berhasil dipinjam. Batas kembali: {new_borrow['due_at']}"
+            f" ({DEFAULT_DURASI_PINJAM_MENIT} menit)"
         ),
         "data": new_borrow,
     }
@@ -594,7 +1232,7 @@ def borrow_book_to_member(member_id: str, book: BorrowBookRequest):
         status_code=400,
         detail=(
             "Format due_at tidak valid. Gunakan ISO format, contoh:"
-            " 2026-12-10T15:30:00"
+            " 2026-12-18T20:30:00"
         ),
     )
   except HTTPException:
@@ -603,7 +1241,7 @@ def borrow_book_to_member(member_id: str, book: BorrowBookRequest):
     raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/members/{member_id}/return/{book_kode}")
+@app.post("/members/{member_id}/return/{book_kode}", tags=["Books & Loans"])
 def return_book_from_member(member_id: str, book_kode: str):
   try:
     doc_ref = db.collection("members").document(member_id)
@@ -611,14 +1249,32 @@ def return_book_from_member(member_id: str, book_kode: str):
     if not doc.exists:
       raise HTTPException(status_code=404, detail="Mahasiswa tidak ditemukan!")
 
-    data = doc.to_dict()
+    data = doc.to_dict() or {}
     borrowed_books = data.get("borrowed_books", [])
-    updated_books = [b for b in borrowed_books if b.get("kode") != book_kode]
 
-    if len(updated_books) == len(borrowed_books):
+    target_book = None
+    updated_books = []
+    for b in borrowed_books:
+      if b.get("kode") == book_kode and target_book is None:
+        target_book = b
+      else:
+        updated_books.append(b)
+
+    if target_book is None:
       raise HTTPException(
           status_code=400,
           detail="Mahasiswa ini tidak sedang meminjam buku ini!",
+      )
+
+    due_info = check_due_status(target_book)
+    if due_info["denda"] > 0 and not due_info["denda_lunas"]:
+      raise HTTPException(
+          status_code=400,
+          detail=(
+              f"Buku terlambat ({due_info['menit_terlambat']} mnt) dengan denda"
+              f" {format_rupiah(due_info['denda'])} belum dibayar. Harap lunasi"
+              " denda di halaman Pembayaran terlebih dahulu."
+          ),
       )
 
     doc_ref.update({"borrowed_books": updated_books})
@@ -630,15 +1286,176 @@ def return_book_from_member(member_id: str, book_kode: str):
 
 
 # ==========================================
-# 4. ENDPOINT KATALOG BUKU & PEMINJAM BUKU
+# 4. ENDPOINT DENDA & PEMBAYARAN
 # ==========================================
-@app.get("/books", response_model=List[Dict[str, Any]])
+@app.get("/fines", tags=["Payments & Fines"])
+def get_unpaid_fines():
+  """Daftar seluruh mahasiswa yang memiliki denda buku belum dibayar."""
+  try:
+    items = []
+    grand_total = 0
+    for doc in db.collection("members").stream():
+      m = doc.to_dict() or {}
+      evaluated_books, total_denda = _decorate_borrowed_books(
+          m.get("borrowed_books", [])
+      )
+      unpaid_books = [b for b in evaluated_books if b["denda"] > 0]
+      if unpaid_books:
+        grand_total += total_denda
+        items.append({
+            "member_id": doc.id,
+            "nama": m.get("nama", ""),
+            "npm": m.get("npm", ""),
+            "prodi": m.get("prodi", ""),
+            "total_denda": total_denda,
+            "buku_berdenda": unpaid_books,
+        })
+    return {
+        "grand_total_denda": grand_total,
+        "jumlah_mahasiswa_berdenda": len(items),
+        "data": items,
+    }
+  except Exception as e:
+    raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/payments/denda", tags=["Payments & Fines"])
+def pay_book_fine(req: PayFineRequest):
+  """Melunasi denda satu buku (isi kode_buku) atau seluruh denda member (kosongkan kode_buku)."""
+  try:
+    doc_ref = db.collection("members").document(req.member_id.strip())
+    doc = doc_ref.get()
+    if not doc.exists:
+      raise HTTPException(status_code=404, detail="Mahasiswa tidak ditemukan")
+
+    m_data = doc.to_dict() or {}
+    borrowed_books = m_data.get("borrowed_books", [])
+    target_kode = (req.kode_buku or "").strip()
+
+    to_pay_indices = []
+    paid_items = []
+    total_tagihan = 0
+    found_target_book = False
+
+    for idx, b in enumerate(borrowed_books):
+      if target_kode and b.get("kode") != target_kode:
+        continue
+      found_target_book = True
+      due_info = check_due_status(b)
+      if due_info["denda"] > 0 and not due_info["denda_lunas"]:
+        to_pay_indices.append((idx, due_info["denda"]))
+        paid_items.append({
+            "kode": b.get("kode", ""),
+            "judul": b.get("judul", ""),
+            "menit_terlambat": due_info["menit_terlambat"],
+            "denda": due_info["denda"],
+        })
+        total_tagihan += due_info["denda"]
+
+    if target_kode and not found_target_book:
+      raise HTTPException(
+          status_code=404,
+          detail=(
+              f"Buku dengan kode '{target_kode}' tidak sedang dipinjam"
+              " mahasiswa ini"
+          ),
+      )
+
+    if total_tagihan == 0:
+      raise HTTPException(
+          status_code=400,
+          detail="Tidak ada denda buku yang perlu dibayar",
+      )
+
+    nominal_bayar = (
+        req.nominal_bayar if req.nominal_bayar is not None else total_tagihan
+    )
+    if nominal_bayar < total_tagihan:
+      raise HTTPException(
+          status_code=400,
+          detail=(
+              f"Nominal bayar kurang. Total denda {format_rupiah(total_tagihan)},"
+              f" diterima {format_rupiah(nominal_bayar)}"
+          ),
+      )
+
+    paid_at_iso = now_local().isoformat(timespec="seconds")
+    for idx, denda_buku in to_pay_indices:
+      borrowed_books[idx]["denda_lunas"] = True
+      borrowed_books[idx]["denda_dibayar"] = denda_buku
+      borrowed_books[idx]["denda_dibayar_at"] = paid_at_iso
+
+    doc_ref.update({"borrowed_books": borrowed_books})
+
+    payment_record = {
+        "jenis": "denda",
+        "member_id": doc.id,
+        "nama": m_data.get("nama", ""),
+        "npm": m_data.get("npm", ""),
+        "items": paid_items,
+        "nominal_tagihan": total_tagihan,
+        "nominal_bayar": nominal_bayar,
+        "kembalian": nominal_bayar - total_tagihan,
+        "metode_pembayaran": (req.metode_pembayaran or "Tunai").strip(),
+        "paid_at": paid_at_iso,
+        "timestamp": firestore.SERVER_TIMESTAMP,
+    }
+    pay_ref = db.collection("payments").add(payment_record)
+
+    return {
+        "status": "success",
+        "payment_id": pay_ref[1].id,
+        "message": (
+            f"Denda sebesar {format_rupiah(total_tagihan)} berhasil dilunasi"
+        ),
+        "nominal_tagihan": total_tagihan,
+        "nominal_bayar": nominal_bayar,
+        "kembalian": nominal_bayar - total_tagihan,
+        "items": paid_items,
+        "paid_at": paid_at_iso,
+    }
+  except HTTPException:
+    raise
+  except Exception as e:
+    raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get(
+    "/payments", response_model=List[Dict[str, Any]], tags=["Payments & Fines"]
+)
+def get_payments(
+    jenis: Optional[str] = None, member_id: Optional[str] = None
+):
+  """Riwayat pembayaran iuran & denda (bisa difilter dengan ?jenis=denda atau ?jenis=iuran)."""
+  try:
+    entries = []
+    for doc in db.collection("payments").stream():
+      d = doc.to_dict() or {}
+      if jenis and str(d.get("jenis", "")).lower() != jenis.strip().lower():
+        continue
+      if member_id and d.get("member_id") != member_id.strip():
+        continue
+      ts = d.pop("timestamp", None)
+      sort_key = ts.timestamp() if hasattr(ts, "timestamp") else 0.0
+      d["id"] = doc.id
+      entries.append((sort_key, d))
+
+    entries.sort(key=lambda item: item[0], reverse=True)
+    return [item[1] for item in entries]
+  except Exception as e:
+    raise HTTPException(status_code=500, detail=str(e))
+
+
+# ==========================================
+# 5. ENDPOINT KATALOG BUKU & PEMINJAM BUKU
+# ==========================================
+@app.get("/books", response_model=List[Dict[str, Any]], tags=["Books & Loans"])
 def get_books():
   try:
     docs = db.collection("books").stream()
     result = []
     for doc in docs:
-      data = doc.to_dict()
+      data = doc.to_dict() or {}
       data["id"] = doc.id
       result.append(data)
     return result
@@ -646,17 +1463,22 @@ def get_books():
     raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.get("/books/{book_kode}/borrowers", response_model=List[Dict[str, Any]])
+@app.get(
+    "/books/{book_kode}/borrowers",
+    response_model=List[Dict[str, Any]],
+    tags=["Books & Loans"],
+)
 def get_borrowers_of_book(book_kode: str):
   try:
     docs = db.collection("members").stream()
     borrowers = []
     for doc in docs:
-      m = doc.to_dict()
+      m = doc.to_dict() or {}
       for b in m.get("borrowed_books", []):
         if b.get("kode") == book_kode:
           due = check_due_status(b)
           borrowers.append({
+              "member_id": doc.id,
               "nama": m.get("nama"),
               "npm": m.get("npm"),
               "prodi": m.get("prodi"),
@@ -665,13 +1487,16 @@ def get_borrowers_of_book(book_kode: str):
               "due_at": due["due_at"],
               "status_tenggat": due["text"],
               "isOverdue": due["isOverdue"],
+              "menit_terlambat": due["menit_terlambat"],
+              "denda": due["denda"],
+              "denda_lunas": due["denda_lunas"],
           })
     return borrowers
   except Exception as e:
     raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/books")
+@app.post("/books", tags=["Books & Loans"])
 def add_book(book: BookModel):
   try:
     doc_ref = db.collection("books").document()
@@ -685,7 +1510,7 @@ def add_book(book: BookModel):
     raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.put("/books/{book_id}")
+@app.put("/books/{book_id}", tags=["Books & Loans"])
 def update_book(book_id: str, book_data: dict):
   try:
     doc_ref = db.collection("books").document(book_id)
@@ -699,7 +1524,7 @@ def update_book(book_id: str, book_data: dict):
     raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.delete("/books/{book_id}")
+@app.delete("/books/{book_id}", tags=["Books & Loans"])
 def delete_book(book_id: str):
   try:
     doc_ref = db.collection("books").document(book_id)
@@ -714,9 +1539,11 @@ def delete_book(book_id: str):
 
 
 # ==========================================
-# 5. ENDPOINT FACE SCAN, VISITOR LOG & STATISTIK DASHBOARD
+# 6. ENDPOINT FACE SCAN, VISITOR LOG & STATISTIK DASHBOARD
 # ==========================================
-@app.get("/visitor-logs", response_model=List[Dict[str, Any]])
+@app.get(
+    "/visitor-logs", response_model=List[Dict[str, Any]], tags=["Kiosk & Stats"]
+)
 def get_visitor_logs():
   try:
     docs = (
@@ -727,7 +1554,7 @@ def get_visitor_logs():
     )
     result = []
     for doc in docs:
-      data = doc.to_dict()
+      data = doc.to_dict() or {}
       data["id"] = doc.id
       data.pop("timestamp", None)
       result.append(data)
@@ -736,58 +1563,49 @@ def get_visitor_logs():
     raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/scan-face")
+@app.post("/scan-face", tags=["Kiosk & Stats"])
 def scan_face_endpoint(scan: FaceScanRequest):
   try:
     clean_npm = scan.npm.strip()
+    if not clean_npm:
+      raise HTTPException(status_code=400, detail="NPM wajib diisi")
 
-    member_photo = scan.foto or ""
     member_docs = (
         db.collection("members").where("npm", "==", clean_npm).limit(1).get()
     )
-    if len(member_docs) > 0:
-      m_doc = member_docs[0]
-      m_data = cek_dan_update_status_langganan(m_doc.id, m_doc.to_dict())
-      if not m_data.get("lunas", True):
-        raise HTTPException(
-            status_code=403,
-            detail=(
-                "Masa langganan 1 semester telah habis. Harap lakukan"
-                " pembayaran perpanjangan ke admin."
-            ),
-        )
-      if not member_photo:
-        member_photo = m_data.get("foto", "")
-
-    # Ambil log terbaru berdasarkan timestamp di Python agar tidak butuh composite index Firestore
-    member_logs = (
-        db.collection("visitor_logs").where("npm", "==", clean_npm).stream()
-    )
-    latest_log = None
-    latest_key = (False, 0.0)
-    for doc in member_logs:
-      log_dict = doc.to_dict() or {}
-      ts = log_dict.get("timestamp")
-      key = (
-          ts is not None,
-          ts.timestamp() if hasattr(ts, "timestamp") else 0.0,
+    if len(member_docs) == 0:
+      raise HTTPException(
+          status_code=404,
+          detail=f"Mahasiswa dengan NPM {clean_npm} tidak ditemukan",
       )
-      if latest_log is None or key > latest_key:
-        latest_log = log_dict
-        latest_key = key
 
-    is_inside = False
-    if latest_log is not None:
-      last_aksi = str(latest_log.get("aksi", "")).strip().lower()
-      is_inside = last_aksi in ["mengunjungi", "masuk"]
+    m_doc = member_docs[0]
+    m_data = cek_dan_update_status_langganan(m_doc.id, m_doc.to_dict() or {})
 
+    is_inside = _get_member_inside_status(m_data)
     aksi = "Keluar" if is_inside else "Mengunjungi"
-    time_str = now_local().strftime("%H:%M")
+
+    # Hanya blokir saat MASUK jika iuran belum lunas
+    if aksi == "Mengunjungi" and not m_data.get("lunas", False):
+      raise HTTPException(
+          status_code=403,
+          detail=(
+              "Masa langganan 1 semester telah habis / belum lunas. Harap"
+              " lakukan pembayaran perpanjangan ke admin."
+          ),
+      )
+
+    new_is_inside = not is_inside
+    status_kehadiran = "Masuk" if new_is_inside else "Keluar"
+    nama_final = (scan.nama or "").strip() or m_data.get("nama", "")
+    member_photo = scan.foto or m_data.get("foto", "")
+    sekarang = now_local()
+    time_str = sekarang.strftime("%H:%M")
 
     new_log = {
         "aksi": aksi,
-        "user": f"{scan.nama}_{clean_npm}",
-        "nama": scan.nama,
+        "user": f"{nama_final}_{clean_npm}",
+        "nama": nama_final,
         "npm": clean_npm,
         "foto": member_photo,
         "waktu": time_str,
@@ -795,13 +1613,23 @@ def scan_face_endpoint(scan: FaceScanRequest):
     }
     db.collection("visitor_logs").add(new_log)
 
+    db.collection("members").document(m_doc.id).update({
+        "is_inside": new_is_inside,
+        "status_kehadiran": status_kehadiran,
+        "last_scan_at": time_str,
+        "last_scan_date": sekarang.strftime("%Y-%m-%d"),
+    })
+
     return {
         "status": "success",
         "message": (
-            f"Presensi ({aksi}) berhasil dicatat untuk {scan.nama}"
+            f"Presensi ({aksi}) berhasil dicatat untuk {nama_final}"
             f" ({clean_npm})"
         ),
+        "member_id": m_doc.id,
         "aksi": aksi,
+        "is_inside": new_is_inside,
+        "status_kehadiran": status_kehadiran,
         "waktu": time_str,
     }
   except HTTPException:
@@ -810,18 +1638,23 @@ def scan_face_endpoint(scan: FaceScanRequest):
     raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.get("/stats")
+@app.get("/stats", tags=["Kiosk & Stats"])
 def get_dashboard_stats():
   try:
-    members_docs = db.collection("members").stream()
+    members_docs = list(db.collection("members").stream())
     total_borrowed = 0
     overdue_count = 0
     unpaid_count = 0
+    total_denda_aktif = 0
+    inside_count = 0
 
     for doc in members_docs:
-      m = cek_dan_update_status_langganan(doc.id, doc.to_dict())
-      if m.get("lunas") is False:
+      m = cek_dan_update_status_langganan(doc.id, doc.to_dict() or {})
+      if not m.get("lunas", False):
         unpaid_count += 1
+
+      if _get_member_inside_status(m):
+        inside_count += 1
 
       borrowed_list = m.get("borrowed_books", [])
       total_borrowed += len(borrowed_list)
@@ -829,32 +1662,17 @@ def get_dashboard_stats():
         due = check_due_status(b)
         if due["isOverdue"]:
           overdue_count += 1
-
-    logs_docs = (
-        db.collection("visitor_logs")
-        .order_by("timestamp", direction=firestore.Query.DESCENDING)
-        .stream()
-    )
-    evaluated_npms = set()
-    inside_npms = set()
-    for doc in logs_docs:
-      log = doc.to_dict()
-      npm = str(log.get("npm", "")).strip()
-      if not npm or npm in evaluated_npms:
-        continue
-      evaluated_npms.add(npm)
-      aksi = str(log.get("aksi", "")).strip().lower()
-      if aksi in ["mengunjungi", "masuk"]:
-        inside_npms.add(npm)
+        total_denda_aktif += due["denda"]
 
     overdue_str = str(overdue_count)
     return {
-        "total_pengunjung": str(len(inside_npms)),
+        "total_pengunjung": str(inside_count),
         "buku_dipinjam": str(total_borrowed),
         "buku_lewat": overdue_str,
         "buku_tenggat": overdue_str,
         "tenggat": overdue_str,
         "tunggakan_iuran": str(unpaid_count),
+        "total_denda_aktif": str(total_denda_aktif),
     }
   except Exception as e:
     raise HTTPException(status_code=500, detail=str(e))

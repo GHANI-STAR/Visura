@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:visura/core/widgets/visura_animations.dart';
@@ -16,6 +19,7 @@ class EditMemberScreen extends StatefulWidget {
 
 class _EditMemberScreenState extends State<EditMemberScreen> {
   late Map<String, dynamic> _currentMember;
+  Timer? _dueTicker;
 
   static const List<String> _daftarProdi = [
     '-',
@@ -45,6 +49,15 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
   void initState() {
     super.initState();
     _currentMember = Map<String, dynamic>.from(widget.member);
+    _dueTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _dueTicker?.cancel();
+    super.dispose();
   }
 
   void _showEnlargedPhoto(String photo) {
@@ -128,8 +141,7 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
     showVisuraDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (context, setModalState) {
-          final editImgProvider = ImageHelper.imageProvider(editPhoto);
+        builder: (modalContext, setModalState) {
           return AlertDialog(
             shape:
                 RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
@@ -162,7 +174,7 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                           child: InkWell(
                             onTap: () async {
                               final res = await Navigator.push(
-                                context,
+                                modalContext,
                                 VisuraRoute(
                                   page: FaceEnrollmentScreen(
                                     memberName: namaCtrl.text.trim().isNotEmpty
@@ -172,7 +184,7 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                                   type: VisuraTransitionType.slideUp,
                                 ),
                               );
-                              if (res != null) {
+                              if (res != null && modalContext.mounted) {
                                 setModalState(() {
                                   editPhoto = res['photoPath'] ?? editPhoto;
                                   if (res['embedding'] != null) {
@@ -215,7 +227,7 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                     decoration: const InputDecoration(labelText: 'NPM (Angka)'),
                   ),
                   DropdownButtonFormField<String>(
-                    value: selectedProdi,
+                    initialValue: selectedProdi,
                     isExpanded: true,
                     decoration:
                         const InputDecoration(labelText: 'Program Studi'),
@@ -240,7 +252,7 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                     readOnly: true,
                     onTap: () async {
                       final picked = await showDatePicker(
-                        context: context,
+                        context: modalContext,
                         initialDate: DateTime(2004, 1, 1),
                         firstDate: DateTime(1960),
                         lastDate: DateTime.now(),
@@ -258,7 +270,7 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                         },
                       );
 
-                      if (picked != null) {
+                      if (picked != null && modalContext.mounted) {
                         const months = [
                           'Januari',
                           'Februari',
@@ -313,26 +325,19 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                         editEmbedding != null || editPhoto.isNotEmpty,
                   };
 
-                  try {
-                    await DatabaseService.updateMember(
-                      _currentMember['id'],
-                      updated,
-                    );
-                    if (!mounted) return;
-                    setState(() => _currentMember.addAll(updated));
-                    if (ctx.mounted) Navigator.pop(ctx);
-                    AppNotification.show(
-                      this.context,
-                      'Data anggota berhasil diperbarui!',
-                    );
-                  } catch (e) {
-                    if (!mounted) return;
-                    AppNotification.show(
-                      this.context,
-                      e.toString().replaceAll('Exception: ', ''),
-                      backgroundColor: const Color(0xFFC02227),
-                    );
+                  await DatabaseService.updateMember(
+                    _currentMember['id'],
+                    updated,
+                  );
+                  if (!mounted) return;
+                  setState(() => _currentMember.addAll(updated));
+                  if (ctx.mounted) {
+                    Navigator.pop(ctx);
                   }
+                  AppNotification.show(
+                    context,
+                    'Data anggota berhasil diperbarui!',
+                  );
                 },
                 child: const Text(
                   'Simpan',
@@ -400,26 +405,40 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final photo = _currentMember['foto']?.toString() ?? '';
-    final profileImgProvider = ImageHelper.imageProvider(photo);
-    final hasPhoto = profileImgProvider != null;
-    final npm = _currentMember['npm']?.toString() ?? '';
-    final heroTag = 'member_photo_${_currentMember['id'] ?? npm}';
+    return StreamBuilder<List<Map<String, dynamic>>>(
+      stream: DatabaseService.getMembers(),
+      builder: (context, snapshot) {
+        final members = snapshot.data ?? [];
+        final memberId = _currentMember['id']?.toString();
+        final liveMember = members.cast<Map<String, dynamic>?>().firstWhere(
+              (m) => m?['id']?.toString() == memberId,
+              orElse: () => null,
+            );
+        if (liveMember != null) {
+          _currentMember = Map<String, dynamic>.from(liveMember);
+        }
 
-    final bool isLunas = _currentMember['lunas'] == true;
-    final bool isInside = DatabaseService.isMemberInside(npm);
+        final photo = _currentMember['foto']?.toString() ?? '';
+        final hasPhoto = photo.isNotEmpty;
+        final npm = _currentMember['npm']?.toString() ?? '';
+        final heroTag = 'member_photo_${_currentMember['id'] ?? npm}';
 
-    final borrowedRaw = _currentMember['borrowed_books'] as List? ?? [];
-    final borrowedBooks = borrowedRaw.map((b) {
-      if (b is Map) return Map<String, dynamic>.from(b);
-      return {
-        'judul': b.toString(),
-        'kode': '-',
-        'borrowed_at': null,
-      };
-    }).toList();
+        final billing = DatabaseService.getMemberBillingSummary(_currentMember);
+        final bool isLunas = billing['hasUnpaidSubscription'] != true;
+        final int fineTotal = billing['totalFineAmount'] as int? ?? 0;
+        final bool isInside = DatabaseService.isMemberInside(npm);
 
-    return Scaffold(
+        final borrowedRaw = _currentMember['borrowed_books'] as List? ?? [];
+        final borrowedBooks = borrowedRaw.map((b) {
+          if (b is Map) return Map<String, dynamic>.from(b);
+          return <String, dynamic>{
+            'judul': b.toString(),
+            'kode': '-',
+            'borrowed_at': null,
+          };
+        }).toList();
+
+        return Scaffold(
       backgroundColor: const Color(0xFF0F364E),
       body: Container(
         decoration: const BoxDecoration(
@@ -618,6 +637,27 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                                     ),
                                   ],
                                 ),
+                                if (fineTotal > 0) ...[
+                                  const SizedBox(height: 8),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFFFF3E0),
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                    child: Text(
+                                      'Tunggakan Denda: Rp ${DatabaseService.formatRupiah(fineTotal)}',
+                                      style: const TextStyle(
+                                        color: Color(0xFFE65100),
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 11.5,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                                 const SizedBox(height: 18),
 
                                 _buildDetailRow(
@@ -661,7 +701,9 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                                   border: Border.all(
                                       color: const Color(0xFFE2E4E8)),
                                 ),
-                                child: borrowedBooks.isEmpty
+                                child: Material(
+                                  type: MaterialType.transparency,
+                                  child: borrowedBooks.isEmpty
                                     ? const Padding(
                                         padding: EdgeInsets.all(16.0),
                                         child: Center(
@@ -683,21 +725,10 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                                             const Divider(height: 1),
                                         itemBuilder: (ctx, i) {
                                           final b = borrowedBooks[i];
-                                          final backendStatus =
-                                              b['status_tenggat']?.toString() ??
-                                                  '';
-                                          final due = (backendStatus.isNotEmpty &&
-                                                  backendStatus != '-')
-                                              ? {
-                                                  'isOverdue':
-                                                      b['isOverdue'] == true,
-                                                  'text': backendStatus,
-                                                }
-                                              : DatabaseService.checkDueStatus(
-                                                  b['due_at']?.toString() ??
-                                                      b['borrowed_at']
-                                                          ?.toString(),
-                                                );
+                                          final due = DatabaseService
+                                              .checkBorrowDueStatus(b);
+                                          final int fineAmount =
+                                              due['fineAmount'] as int? ?? 0;
 
                                           return ListTile(
                                             leading: const Icon(
@@ -711,10 +742,27 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                                                 fontSize: 13,
                                               ),
                                             ),
-                                            subtitle: Text(
-                                              'Kode: ${b['kode']}',
-                                              style:
-                                                  const TextStyle(fontSize: 11),
+                                            subtitle: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  'Kode: ${b['kode']}',
+                                                  style: const TextStyle(
+                                                      fontSize: 11),
+                                                ),
+                                                if (due['isOverdue'] == true &&
+                                                    fineAmount > 0)
+                                                  Text(
+                                                    'Denda: Rp ${DatabaseService.formatRupiah(fineAmount)}',
+                                                    style: const TextStyle(
+                                                      fontSize: 11,
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                      color: Color(0xFFC02227),
+                                                    ),
+                                                  ),
+                                              ],
                                             ),
                                             trailing: Container(
                                               padding:
@@ -743,6 +791,7 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                                           );
                                         },
                                       ),
+                                ),
                               ),
                             ],
                           ),
@@ -851,6 +900,8 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
           ),
         ),
       ),
+    );
+      },
     );
   }
 
