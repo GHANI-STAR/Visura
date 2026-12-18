@@ -10,7 +10,6 @@ import 'package:visura/screens/admin/face_enrollment_screen.dart';
 
 import '../../core/database/firebase_service.dart';
 import '../../core/services/face_recognition_service.dart';
-import '../../core/utils/image_helper.dart';
 
 typedef JsonMap = Map<String, dynamic>;
 typedef DoubleList = List<double>;
@@ -383,31 +382,24 @@ class _FaceScanScreenState extends State<FaceScanScreen>
           foto: match['foto'],
         );
 
-          if (!mounted) return;
-          setState(() {
-            _recognizedMember = match;
-            _scanAction = action;
-            _isUnpaidRejected = false;
-            _isFaceRejected = false;
-            _statusBadgeText = 'Tercatat: $action';
-          });
+        if (!mounted) return;
+        setState(() {
+          _recognizedMember = match;
+          _scanAction = action;
+          _isUnpaidRejected = false;
+          _isFaceRejected = false;
+          _statusBadgeText = 'Tercatat: $action';
+        });
 
-          _startCooldownCountdown(8, () {
-            if (!mounted) return;
-            setState(() {
-              _recognizedMember = null;
-              _scanAction = null;
-              _statusBadgeText = 'Auto Scanner Aktif';
-            });
-            _startContinuousFaceScanning();
-          });
-        } catch (e) {
-          debugPrint('Gagal mencatat presensi ke server: $e');
+        _startCooldownCountdown(8, () {
           if (!mounted) return;
           setState(() {
-            _statusBadgeText = 'Gagal Koneksi Server';
+            _recognizedMember = null;
+            _scanAction = null;
+            _statusBadgeText = 'Auto Scanner Aktif';
           });
-        }
+          _startContinuousFaceScanning();
+        });
       } else {
         _autoScanTimer?.cancel();
 
@@ -749,16 +741,24 @@ class _FaceScanScreenState extends State<FaceScanScreen>
                       borderRadius: BorderRadius.circular(10),
                     ),
                   ),
-                  onPressed: () {
-                    final admin = DatabaseService.verifyAdminPassword(
-                      passController.text,
-                    );
-                    if (admin != null) {
-                      Navigator.pop(ctx);
-                      _goToAdminHome(adminName: admin['nama']?.toString());
-                    } else {
+                  onPressed: () async {
+                    try {
+                      final admin = await DatabaseService.verifyAdminPassword(
+                        passController.text,
+                      );
+                      if (admin != null) {
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        if (mounted) {
+                          _goToAdminHome(adminName: admin['nama']?.toString());
+                        }
+                      } else {
+                        setDialogState(() {
+                          errorText = 'Password admin salah!';
+                        });
+                      }
+                    } catch (e) {
                       setDialogState(() {
-                        errorText = 'Password admin salah!';
+                        errorText = e.toString().replaceFirst('Exception: ', '');
                       });
                     }
                   },

@@ -1,11 +1,6 @@
 import 'dart:async';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
-import '../services/api_servicec.dart';
-import '../utils/image_helper.dart';
-
-typedef JsonMap = Map<String, dynamic>;
 
 class DatabaseService {
   /// Batas waktu peminjaman sementara: 2 menit (120 detik).
@@ -75,31 +70,18 @@ class DatabaseService {
   }
 
   static int getActiveVisitorsCount() {
-    return int.tryParse(_currentStats['total_pengunjung']?.toString() ?? '0') ??
-        0;
-  }
+    final Set<String> insideNPMs = {};
+    final Set<String> evaluatedNPMs = {};
 
-  // ==========================================
-  // 3. MANAJEMEN ANGGOTA & LANGGANAN
-  // ==========================================
-  static Future<void> fetchMembers() async {
-    try {
-      final res =
-          await http.get(Uri.parse('$baseUrl/members')).timeout(_requestTimeout);
-      if (res.statusCode == 200) {
-        final List<dynamic> decoded = jsonDecode(res.body);
-        _membersList = decoded.map((e) => JsonMap.from(e)).toList();
-        _membersController.add(List<JsonMap>.from(_membersList));
-        isServerConnected.value = true;
-        lastError.value = null;
-      } else {
-        isServerConnected.value = false;
-        lastError.value = 'HTTP ${res.statusCode}';
+    for (var log in _visitorLogsList) {
+      final npm = log['npm']?.toString().trim() ?? '';
+      if (npm.isEmpty || evaluatedNPMs.contains(npm)) continue;
+
+      evaluatedNPMs.add(npm);
+      final aksi = log['aksi']?.toString().trim().toLowerCase() ?? '';
+      if (aksi == 'mengunjungi' || aksi == 'masuk') {
+        insideNPMs.add(npm);
       }
-    } catch (e) {
-      isServerConnected.value = false;
-      lastError.value = e.toString();
-      debugPrint('Error fetchMembers: $e');
     }
     return insideNPMs.length;
   }
@@ -407,118 +389,8 @@ class DatabaseService {
       StreamController<List<Map<String, dynamic>>>.broadcast();
   static final List<Map<String, dynamic>> _booksList = [];
 
-  static Stream<List<Map<String, dynamic>>> getPaymentHistory() {
-    Future.microtask(
-      () => _paymentHistoryController.add(List.from(_paymentHistoryList)),
-    );
-    return _paymentHistoryController.stream;
-  }
-
-  /// Memproses pembayaran iuran dan/atau denda buku untuk [memberId].
-  static Future<Map<String, dynamic>> payMemberObligations(
-    String memberId,
-    String method, {
-    bool paySubscriptionFee = true,
-    bool payBookFines = true,
-    bool returnOverdueBooks = false,
-    DateTime? now,
-  }) async {
-    final memberIndex = _membersList.indexWhere((m) => m['id'] == memberId);
-    if (memberIndex == -1) {
-      return {'error': 'Mahasiswa tidak ditemukan!', 'paidAmount': 0};
-    }
-
-    final currentTime = now ?? DateTime.now();
-    final member = Map<String, dynamic>.from(_membersList[memberIndex]);
-    final summary = getMemberBillingSummary(member, now: currentTime);
-
-    int paidSubscription = 0;
-    int paidFines = 0;
-    final List<String> paidItems = [];
-
-    if (paySubscriptionFee && summary['hasUnpaidSubscription'] == true) {
-      paidSubscription = summary['subscriptionAmount'] as int;
-      member['lunas'] = true;
-      member['kekurangan_iuran'] = '0';
-      member['tagihan'] = '0';
-      paidItems.add('Iuran Perpustakaan');
-    }
-
-    if (payBookFines && (summary['totalFineAmount'] as int) > 0) {
-      paidFines = summary['totalFineAmount'] as int;
-
-      final returnedFines =
-          summary['returnedFines'] as List<Map<String, dynamic>>;
-      for (final fine in returnedFines) {
-        paidItems.add('Denda "${fine['judul']}"');
-      }
-      member['unpaid_fines'] = <Map<String, dynamic>>[];
-
-      final rawBorrowed = member['borrowed_books'] as List? ?? [];
-      final updatedBorrowed = <Map<String, dynamic>>[];
-      for (final item in rawBorrowed) {
-        if (item is Map) {
-          final borrowMap = Map<String, dynamic>.from(item);
-          final due = checkBorrowDueStatus(borrowMap, now: currentTime);
-          if (due['isOverdue'] == true && (due['fineAmount'] as int) > 0) {
-            paidItems.add('Denda "${borrowMap['judul']}"');
-            if (!returnOverdueBooks) {
-              // Perpanjang tenggat 2 menit dari waktu pelunasan jika buku belum dikembalikan.
-              borrowMap['due_at'] = currentTime
-                  .add(const Duration(seconds: borrowDueSeconds))
-                  .toIso8601String();
-              updatedBorrowed.add(borrowMap);
-            }
-          } else {
-            updatedBorrowed.add(borrowMap);
-          }
-        }
-      }
-      member['borrowed_books'] = updatedBorrowed;
-    }
-
-    final totalPaid = paidSubscription + paidFines;
-    if (totalPaid > 0) {
-      _membersList[memberIndex] = member;
-      _paymentHistoryList.insert(0, {
-        'id': _generateId('pay'),
-        'member_id': member['id'],
-        'nama': member['nama'] ?? '-',
-        'npm': member['npm'] ?? '-',
-        'prodi': member['prodi'] ?? '-',
-        'method': method,
-        'amount': totalPaid,
-        'subscription_paid': paidSubscription,
-        'fine_paid': paidFines,
-        'items': paidItems,
-        'paid_at': currentTime.toIso8601String(),
-      });
-      if (!_paymentHistoryController.isClosed) {
-        _paymentHistoryController.add(List.from(_paymentHistoryList));
-      }
-      _emitMembers();
-      _updateStats(now: currentTime);
-    }
-
-    return {
-      'error': null,
-      'paidAmount': totalPaid,
-      'subscriptionPaid': paidSubscription,
-      'finePaid': paidFines,
-      'items': paidItems,
-    };
-  }
-
-  static final _booksController =
-      StreamController<List<Map<String, dynamic>>>.broadcast();
-  static final List<Map<String, dynamic>> _booksList = [];
-
-  static Stream<List<JsonMap>> getBooks() {
-    _ensurePolling();
-    Future.microtask(() {
-      _booksController.add(List<JsonMap>.from(_booksList));
-      fetchBooks();
-    });
+  static Stream<List<Map<String, dynamic>>> getBooks() {
+    Future.microtask(() => _booksController.add(List.from(_booksList)));
     return _booksController.stream;
   }
 
@@ -531,41 +403,17 @@ class DatabaseService {
     _booksController.add(List.from(_booksList));
   }
 
-  static Future<void> updateBook(String id, JsonMap data) async {
-    final payload = JsonMap.from(data);
-    if (payload.containsKey('cover')) {
-      payload['cover'] = await ImageHelper.prepareImageForUpload(
-        payload['cover']?.toString(),
-        maxDimension: 420,
-        quality: 72,
-      );
-    }
-
-    final res = await http
-        .put(
-          Uri.parse('$baseUrl/books/$id'),
-          headers: {'Content-Type': 'application/json'},
-          body: jsonEncode(payload),
-        )
-        .timeout(_requestTimeout);
-    if (res.statusCode == 200) {
-      await fetchBooks();
-    } else {
-      final err = _safeDecodeMap(res);
-      throw Exception(err['detail'] ?? 'Gagal memperbarui buku');
+  static Future<void> updateBook(String id, Map<String, dynamic> data) async {
+    final index = _booksList.indexWhere((b) => b['id'] == id);
+    if (index != -1) {
+      _booksList[index] = {..._booksList[index], ...data};
+      _booksController.add(List.from(_booksList));
     }
   }
 
   static Future<void> deleteBook(String id) async {
-    final res = await http
-        .delete(Uri.parse('$baseUrl/books/$id'))
-        .timeout(_requestTimeout);
-    if (res.statusCode == 200) {
-      await fetchBooks();
-    } else {
-      final err = _safeDecodeMap(res);
-      throw Exception(err['detail'] ?? 'Gagal menghapus buku');
-    }
+    _booksList.removeWhere((b) => b['id'] == id);
+    _booksController.add(List.from(_booksList));
   }
 
   /// Meminjamkan buku ke mahasiswa terdaftar yang telah melunasi iuran perpustakaan.
@@ -855,7 +703,7 @@ class DatabaseService {
   }) {
     final List<Map<String, dynamic>> list = [];
     for (var m in _membersList) {
-      final bList = m['borrowed_books'] as List<dynamic>? ?? [];
+      final bList = m['borrowed_books'] as List? ?? [];
       for (var b in bList) {
         if (b is Map && b['kode']?.toString() == bookKode) {
           final borrowMap = Map<String, dynamic>.from(b);

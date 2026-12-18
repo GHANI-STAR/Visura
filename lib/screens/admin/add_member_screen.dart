@@ -1,8 +1,9 @@
+import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:visura/core/widgets/visura_animations.dart';
 import '../../core/database/firebase_service.dart';
-import '../../core/utils/image_helper.dart';
 import 'face_enrollment_screen.dart';
 
 class AddMemberScreen extends StatefulWidget {
@@ -46,7 +47,6 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
   List<double>? _faceEmbedding;
   dynamic _faceEmbeddingsMulti;
   int _shakeCount = 0;
-  bool _isSaving = false;
 
   @override
   void dispose() {
@@ -123,30 +123,29 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
         }
       });
 
-      AppNotification.show(
-        context,
-        'Wajah berhasil dipindai dan data biometrik tersimpan!',
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Wajah berhasil dipindai dan data biometrik tersimpan!'),
+          backgroundColor: Color(0xFF145E53),
+        ),
       );
     }
   }
 
   Future<void> _saveMember() async {
-    if (_isSaving) return;
-
     if (_namaController.text.trim().isEmpty ||
         _npmController.text.trim().isEmpty) {
       setState(() => _shakeCount++);
-      AppNotification.show(
-        context,
-        'Nama dan NPM wajib diisi!',
-        backgroundColor: Colors.redAccent,
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Nama dan NPM wajib diisi!'),
+          backgroundColor: Colors.redAccent,
+        ),
       );
       return;
     }
 
-    setState(() => _isSaving = true);
-
-    final newMemberData = <String, dynamic>{
+    final newMemberData = {
       'nama': _namaController.text.trim(),
       'npm': _npmController.text.trim(),
       'prodi': _selectedProdi,
@@ -165,8 +164,7 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
       'unpaid_fines': <Map<String, dynamic>>[],
     };
 
-    try {
-      await DatabaseService.addMember(newMemberData);
+    await DatabaseService.addMember(newMemberData);
 
     if (!mounted) return;
     Navigator.pop(
@@ -410,15 +408,16 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
                                                   child: SizedBox(
                                                     width: 90,
                                                     height: 90,
-                                                    child: ImageHelper.buildImage(
-                                                      _facePhotoPath,
-                                                      fit: BoxFit.cover,
-                                                      fallback: const Icon(
-                                                        Icons.person,
-                                                        size: 54,
-                                                        color: Color(0xFF1B4965),
-                                                      ),
-                                                    ),
+                                                    child: kIsWeb
+                                                        ? Image.network(
+                                                            _facePhotoPath!,
+                                                            fit: BoxFit.cover,
+                                                          )
+                                                        : Image.file(
+                                                            File(
+                                                                _facePhotoPath!),
+                                                            fit: BoxFit.cover,
+                                                          ),
                                                   ),
                                                 )
                                               : const Icon(
@@ -523,24 +522,15 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
                                       borderRadius: BorderRadius.circular(24),
                                     ),
                                   ),
-                                  onPressed: _isSaving ? null : _saveMember,
-                                  child: _isSaving
-                                      ? const SizedBox(
-                                          width: 22,
-                                          height: 22,
-                                          child: CircularProgressIndicator(
-                                            color: Colors.white,
-                                            strokeWidth: 2.5,
-                                          ),
-                                        )
-                                      : const Text(
-                                          'Daftarkan Anggota',
-                                          style: TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 15,
-                                            fontWeight: FontWeight.bold,
-                                          ),
-                                        ),
+                                  onPressed: _saveMember,
+                                  child: const Text(
+                                    'Daftarkan Anggota',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),

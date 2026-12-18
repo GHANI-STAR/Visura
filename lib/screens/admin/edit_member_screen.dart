@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:visura/core/widgets/visura_animations.dart';
 import '../../core/database/firebase_service.dart';
-import '../../core/utils/image_helper.dart';
 import 'face_enrollment_screen.dart';
 
 class EditMemberScreen extends StatefulWidget {
@@ -85,18 +84,9 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                   color: Colors.black87,
                   child: InteractiveViewer(
                     maxScale: 4.0,
-                    child: ImageHelper.buildImage(
-                      photo,
-                      fit: BoxFit.contain,
-                      fallback: const Padding(
-                        padding: EdgeInsets.all(32),
-                        child: Icon(
-                          Icons.person_off_rounded,
-                          color: Colors.white54,
-                          size: 54,
-                        ),
-                      ),
-                    ),
+                    child: kIsWeb || photo.startsWith('http')
+                        ? Image.network(photo, fit: BoxFit.contain)
+                        : Image.file(File(photo), fit: BoxFit.contain),
                   ),
                 ),
               ),
@@ -133,10 +123,7 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
     String editPhoto = _currentMember['foto']?.toString() ?? '';
     List<double>? editEmbedding = _currentMember['face_embedding'] != null
         ? List<double>.from(_currentMember['face_embedding'])
-        : (_currentMember['embedding'] != null
-            ? List<double>.from(_currentMember['embedding'])
-            : null);
-    dynamic editEmbeddings = _currentMember['embeddings'];
+        : null;
 
     showVisuraDialog(
       context: context,
@@ -160,8 +147,15 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                         CircleAvatar(
                           radius: 40,
                           backgroundColor: const Color(0xFFDCE8F5),
-                          backgroundImage: editImgProvider,
-                          child: editImgProvider == null
+                          backgroundImage: editPhoto.isNotEmpty
+                              ? (editPhoto.startsWith('http')
+                                  ? NetworkImage(editPhoto)
+                                  : (kIsWeb
+                                      ? NetworkImage(editPhoto)
+                                      : FileImage(File(editPhoto))
+                                          as ImageProvider))
+                              : null,
+                          child: editPhoto.isEmpty
                               ? const Icon(
                                   Icons.person,
                                   size: 40,
@@ -190,9 +184,6 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                                   if (res['embedding'] != null) {
                                     editEmbedding =
                                         List<double>.from(res['embedding']);
-                                  }
-                                  if (res['embeddings'] != null) {
-                                    editEmbeddings = res['embeddings'];
                                   }
                                 });
                               }
@@ -312,15 +303,14 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                   backgroundColor: const Color(0xFF145E53),
                 ),
                 onPressed: () async {
-                  final updated = <String, dynamic>{
+                  final updated = {
                     'nama': namaCtrl.text.trim(),
                     'npm': npmCtrl.text.trim(),
                     'prodi': selectedProdi,
                     'tanggal_lahir': tglCtrl.text.trim(),
                     'foto': editPhoto,
-                    if (editEmbedding != null) 'face_embedding': editEmbedding,
-                    if (editEmbedding != null) 'embedding': editEmbedding,
-                    if (editEmbeddings != null) 'embeddings': editEmbeddings,
+                    'face_embedding': editEmbedding,
+                    'embedding': editEmbedding,
                     'biometrik_terdaftar':
                         editEmbedding != null || editPhoto.isNotEmpty,
                   };
@@ -383,23 +373,14 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
     );
 
     if (confirm == true) {
-      try {
-        await DatabaseService.deleteMember(_currentMember['id']);
-        if (!mounted) return;
-        AppNotification.show(
-          context,
-          'Anggota telah dihapus.',
-          backgroundColor: const Color(0xFFC02227),
-        );
-        Navigator.pop(context);
-      } catch (e) {
-        if (!mounted) return;
-        AppNotification.show(
-          context,
-          e.toString().replaceAll('Exception: ', ''),
-          backgroundColor: const Color(0xFFC02227),
-        );
-      }
+      await DatabaseService.deleteMember(_currentMember['id']);
+      if (!mounted) return;
+      AppNotification.show(
+        context,
+        'Anggota telah dihapus.',
+        backgroundColor: const Color(0xFFC02227),
+      );
+      Navigator.pop(context);
     }
   }
 
@@ -526,7 +507,14 @@ class _EditMemberScreenState extends State<EditMemberScreen> {
                                             radius: 46,
                                             backgroundColor:
                                                 const Color(0xFFDCE8F5),
-                                            backgroundImage: profileImgProvider,
+                                            backgroundImage: hasPhoto
+                                                ? (photo.startsWith('http')
+                                                    ? NetworkImage(photo)
+                                                    : (kIsWeb
+                                                        ? NetworkImage(photo)
+                                                        : FileImage(File(photo))
+                                                            as ImageProvider))
+                                                : null,
                                             child: !hasPhoto
                                                 ? const Icon(
                                                     Icons.person,
