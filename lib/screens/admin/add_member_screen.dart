@@ -151,15 +151,17 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
       'prodi': _selectedProdi,
       'tanggal_lahir':
           _tglController.text.trim().isEmpty ? '-' : _tglController.text.trim(),
-      'lunas': true,
+      'lunas': false,
       'biometrik_terdaftar':
           _faceEmbedding != null || _faceEmbeddingsMulti != null,
       'foto': _facePhotoPath ?? '',
       'face_embedding': _faceEmbedding,
       'embedding': _faceEmbedding,
       'embeddings': _faceEmbeddingsMulti,
-      'kekurangan_iuran': '0',
-      'borrowed_books': [],
+      'kekurangan_iuran': '2,000',
+      'tagihan': '2.000,00',
+      'borrowed_books': <Map<String, dynamic>>[],
+      'unpaid_fines': <Map<String, dynamic>>[],
     };
 
     await DatabaseService.addMember(newMemberData);
@@ -167,7 +169,7 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
     if (!mounted) return;
     Navigator.pop(
       context,
-      'Anggota "${_namaController.text.trim()}" berhasil ditambahkan!',
+      'Anggota "${_namaController.text.trim()}" terdaftar! Silakan bayar iuran di menu Pembayaran.',
     );
   }
 
