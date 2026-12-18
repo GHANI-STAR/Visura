@@ -7,7 +7,7 @@ import 'member_list_screen.dart';
 import 'edit_member_screen.dart';
 import 'book_list_screen.dart';
 import 'subscription_screen.dart';
-import '../../main.dart';
+import '../kiosk/face_scan_screen.dart';
 
 typedef JsonMap = Map<String, dynamic>;
 
@@ -20,10 +20,28 @@ class AdminHomeScreen extends StatefulWidget {
 
 class _AdminHomeScreenState extends State<AdminHomeScreen> {
   int _currentIndex = 0;
+  late final PageController _pageController;
+
+  @override
+  void initState() {
+    super.initState();
+    _pageController = PageController(initialPage: _currentIndex);
+  }
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
 
   void _switchTab(int index) {
     if (_currentIndex != index) {
       setState(() => _currentIndex = index);
+      _pageController.animateToPage(
+        index,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+      );
     }
   }
 
@@ -38,8 +56,14 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
 
     return Scaffold(
       backgroundColor: const Color(0xFFF7F8FA),
-      body: VisuraDirectionalSwitcher(
-        currentIndex: _currentIndex,
+      body: PageView(
+        controller: _pageController,
+        physics: const BouncingScrollPhysics(),
+        onPageChanged: (index) {
+          if (_currentIndex != index) {
+            setState(() => _currentIndex = index);
+          }
+        },
         children: pages,
       ),
       bottomNavigationBar: VisuraSlidingNavBar(
@@ -51,7 +75,7 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
           VisuraNavItemData(icon: Icons.menu_book_rounded, label: 'Buku'),
           VisuraNavItemData(
             icon: Icons.account_balance_wallet_rounded,
-            label: 'Langganan',
+            label: 'Pembayaran',
           ),
         ],
       ),
@@ -190,7 +214,9 @@ class _DashboardTabState extends State<DashboardTab> {
                   )
                 else
                   Flexible(
-                    child: ListView.separated(
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: ListView.separated(
                       shrinkWrap: true,
                       itemCount: visitorsInside.length,
                       separatorBuilder: (_, __) => const Divider(height: 1),
@@ -296,6 +322,7 @@ class _DashboardTabState extends State<DashboardTab> {
                         );
                       },
                     ),
+                    ),
                   ),
               ],
             ),
@@ -368,7 +395,7 @@ class _DashboardTabState extends State<DashboardTab> {
                               Navigator.pushAndRemoveUntil(
                                 context,
                                 VisuraRoute(
-                                  page: const DeviceModeScreen(),
+                                  page: const FaceScanScreen(),
                                   type: VisuraTransitionType.fadeScale,
                                 ),
                                 (route) => false,
@@ -400,11 +427,7 @@ class _DashboardTabState extends State<DashboardTab> {
                             final books = (m['borrowed_books'] as List?) ?? [];
                             totalBukuDipinjam += books.length;
 
-                            final bool isLunas = m['lunas'] == true;
-                            final String kekurangan =
-                                m['kekurangan_iuran']?.toString() ?? '0';
-                            if (!isLunas ||
-                                (kekurangan != '0' && kekurangan.isNotEmpty)) {
+                            if (DatabaseService.hasUnpaidBilling(m)) {
                               totalTunggakan++;
                             }
                           }
@@ -510,14 +533,24 @@ class _DashboardTabState extends State<DashboardTab> {
                                   ),
                                   VisuraEntrance(
                                     delay: const Duration(milliseconds: 230),
-                                    child: VisuraInteractiveStatCard(
-                                      value: '$totalTunggakan',
-                                      title: 'Tunggakan Iuran',
-                                      icon:
-                                          Icons.account_balance_wallet_rounded,
-                                      circleColor: const Color(0xFFBA1A1A),
-                                      onTap: () =>
-                                          widget.onNavigateTab?.call(3),
+                                    child: StreamBuilder<JsonMap>(
+                                      stream:
+                                          DatabaseService.getDashboardStats(),
+                                      builder: (context, statsSnap) {
+                                        final tunggakan = statsSnap
+                                                .data?['tunggakan_iuran']
+                                                ?.toString() ??
+                                            '$totalTunggakan';
+                                        return VisuraInteractiveStatCard(
+                                          value: tunggakan,
+                                          title: 'Tunggakan & Denda',
+                                          icon: Icons
+                                              .account_balance_wallet_rounded,
+                                          circleColor: const Color(0xFFBA1A1A),
+                                          onTap: () =>
+                                              widget.onNavigateTab?.call(3),
+                                        );
+                                      },
                                     ),
                                   ),
                                 ],

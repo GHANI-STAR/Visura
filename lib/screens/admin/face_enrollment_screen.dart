@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:camera/camera.dart';
 import '../../core/services/face_recognition_service.dart';
+import 'dart:io';
+import 'package:image/image.dart' as img;
 
 // Alias tipe agar aman dari pemotongan kurung generics saat copy-paste
 typedef StepData = Map<String, String>;
@@ -106,20 +108,20 @@ class _FaceEnrollmentScreenState extends State<FaceEnrollmentScreen> {
 
       final embedding = await FaceRecognitionService.extractEmbedding(bytes);
 
-      if (embedding.isEmpty) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                  'Wajah tidak terdeteksi jelas! Pastikan pencahayaan cukup & wajah tidak terlalu miring.'),
-              backgroundColor: Color(0xFFC02227),
-            ),
-          );
+      String finalPhotoPath = photo.path;
+
+      // Jika pakai kamera depan, balikkan horizontal agar foto profil tidak mirror
+      if (_currentDirection == CameraLensDirection.front) {
+        final decoded = img.decodeImage(bytes);
+        if (decoded != null) {
+          final flipped = img.flipHorizontal(decoded);
+          final file = File(photo.path);
+          await file.writeAsBytes(img.encodeJpg(flipped, quality: 92));
+          finalPhotoPath = file.path;
         }
-        return;
       }
 
-      _capturedPhotoPaths.add(photo.path);
+      _capturedPhotoPaths.add(finalPhotoPath);
       _extractedEmbeddings.add(List<double>.from(embedding));
 
       if (_currentStep < 2) {

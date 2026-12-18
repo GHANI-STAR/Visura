@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -19,6 +20,15 @@ class _MemberListScreenState extends State<MemberListScreen> {
   String _selectedFakultas = 'Semua';
   String _selectedProdi = 'Semua';
   int _refreshSeed = 0;
+  Timer? _dueTicker;
+
+  @override
+  void initState() {
+    super.initState();
+    _dueTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
 
   // Pengelompokan Fakultas -> Jurusan (Prodi) UTY
   static const Map<String, List<String>> _fakultasProdiMap = {
@@ -52,6 +62,7 @@ class _MemberListScreenState extends State<MemberListScreen> {
 
   @override
   void dispose() {
+    _dueTicker?.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -820,6 +831,93 @@ class _MemberListScreenState extends State<MemberListScreen> {
                                                                   color: Color(
                                                                       0xFF8A9099),
                                                                 ),
+                                                              ),
+                                                              const SizedBox(
+                                                                  height: 4),
+                                                              Builder(
+                                                                builder:
+                                                                    (context) {
+                                                                  final billing =
+                                                                      DatabaseService.getMemberBillingSummary(
+                                                                          Map<String,
+                                                                                  dynamic>.from(
+                                                                              member));
+                                                                  final isLunas =
+                                                                      billing['hasUnpaidSubscription'] !=
+                                                                          true;
+                                                                  final fineTotal =
+                                                                      billing['totalFineAmount']
+                                                                              as int? ??
+                                                                          0;
+                                                                  return Wrap(
+                                                                    spacing: 6,
+                                                                    runSpacing:
+                                                                        4,
+                                                                    children: [
+                                                                      Container(
+                                                                        padding: const EdgeInsets
+                                                                            .symmetric(
+                                                                          horizontal:
+                                                                              7,
+                                                                          vertical:
+                                                                              2,
+                                                                        ),
+                                                                        decoration:
+                                                                            BoxDecoration(
+                                                                          color: isLunas
+                                                                              ? const Color(0xFFE6F4EA)
+                                                                              : const Color(0xFFFDE8E8),
+                                                                          borderRadius:
+                                                                              BorderRadius.circular(6),
+                                                                        ),
+                                                                        child:
+                                                                            Text(
+                                                                          isLunas
+                                                                              ? 'Iuran Lunas'
+                                                                              : 'Belum Iuran',
+                                                                          style:
+                                                                              TextStyle(
+                                                                            fontSize:
+                                                                                10,
+                                                                            fontWeight:
+                                                                                FontWeight.bold,
+                                                                            color: isLunas
+                                                                                ? const Color(0xFF145E53)
+                                                                                : const Color(0xFFC02227),
+                                                                          ),
+                                                                        ),
+                                                                      ),
+                                                                      if (fineTotal >
+                                                                          0)
+                                                                        Container(
+                                                                          padding: const EdgeInsets
+                                                                              .symmetric(
+                                                                            horizontal:
+                                                                                7,
+                                                                            vertical:
+                                                                                2,
+                                                                          ),
+                                                                          decoration:
+                                                                              BoxDecoration(
+                                                                            color:
+                                                                                const Color(0xFFFFF3E0),
+                                                                            borderRadius:
+                                                                                BorderRadius.circular(6),
+                                                                          ),
+                                                                          child:
+                                                                              Text(
+                                                                            'Denda Rp ${DatabaseService.formatRupiah(fineTotal)}',
+                                                                            style:
+                                                                                const TextStyle(
+                                                                              fontSize: 10,
+                                                                              fontWeight: FontWeight.bold,
+                                                                              color: Color(0xFFE65100),
+                                                                            ),
+                                                                          ),
+                                                                        ),
+                                                                    ],
+                                                                  );
+                                                                },
                                                               ),
                                                             ],
                                                           ),
