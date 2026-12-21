@@ -1,7 +1,8 @@
-import 'dart:io';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:visura/core/widgets/visura_animations.dart';
 import '../../core/database/firebase_service.dart';
+import '../../core/utils/image_helper.dart';
 import 'face_enrollment_screen.dart';
 
 class AddMemberScreen extends StatefulWidget {
@@ -12,19 +13,45 @@ class AddMemberScreen extends StatefulWidget {
 }
 
 class _AddMemberScreenState extends State<AddMemberScreen> {
-  final _namaController = TextEditingController();
-  final _npmController = TextEditingController();
-  final _prodiController = TextEditingController();
-  final _tglController = TextEditingController();
+  final TextEditingController _namaController = TextEditingController();
+  final TextEditingController _npmController = TextEditingController();
+  final TextEditingController _tglController = TextEditingController();
 
+  final List<String> _daftarProdi = const [
+    '-',
+    'Informatika',
+    'Sistem Informasi',
+    'Teknik Komputer',
+    'Sains Data',
+    'Teknik Sipil',
+    'Arsitektur',
+    'Perencanaan Wilayah & Kota',
+    'Teknik Industri',
+    'Teknik Elektro',
+    'Bisnis Digital',
+    'Manajemen',
+    'Akuntansi',
+    'Ilmu Komunikasi',
+    'Hubungan Internasional',
+    'Psikologi',
+    'Sastra Inggris',
+    'Hukum',
+    'D3 Sistem Informasi',
+    'D3 Akuntansi',
+    'D4 Manajemen Informatika',
+  ];
+
+  String _selectedProdi = '-';
   String? _facePhotoPath;
   List<double>? _faceEmbedding;
+  dynamic _faceEmbeddingsMulti;
+  int _shakeCount = 0;
+  bool _isSaving = false;
 
   @override
   void dispose() {
     _namaController.dispose();
     _npmController.dispose();
-    _prodiController.dispose();
     _tglController.dispose();
     super.dispose();
   }
@@ -50,32 +77,57 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
     );
 
     if (picked != null) {
-      final months = [
-        'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
-        'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+      const months = [
+        'Januari',
+        'Februari',
+        'Maret',
+        'April',
+        'Mei',
+        'Juni',
+        'Juli',
+        'Agustus',
+        'September',
+        'Oktober',
+        'November',
+        'Desember',
       ];
       setState(() {
-        _tglController.text = '${picked.day} ${months[picked.month - 1]} ${picked.year}';
+        _tglController.text =
+            '${picked.day} ${months[picked.month - 1]} ${picked.year}';
       });
     }
   }
 
-  // Masuk ke Layar Kamera untuk Rekam Wajah Asli
   Future<void> _openFaceScanner() async {
-    final result = await Navigator.push<Map<String, dynamic>>(
+    final result = await Navigator.push(
       context,
-      MaterialPageRoute(builder: (context) => const FaceEnrollmentScreen()),
+      VisuraRoute(
+        page: FaceEnrollmentScreen(
+          memberName: _namaController.text.trim().isNotEmpty
+              ? _namaController.text.trim()
+              : 'Anggota Baru',
+        ),
+        type: VisuraTransitionType.slideUp,
+      ),
     );
 
     if (result != null && mounted) {
       setState(() {
-        _facePhotoPath = result['photoPath'];
-        _faceEmbedding = result['embedding'];
+        _facePhotoPath =
+            result['photoPath'] ?? result['foto'] ?? result['mainPhotoPath'];
+        if (result['embedding'] != null) {
+          _faceEmbedding = (result['embedding'] as List)
+              .map((e) => (e as num).toDouble())
+              .toList();
+        }
+        if (result['embeddings'] != null) {
+          _faceEmbeddingsMulti = result['embeddings'];
+        }
       });
 
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Wajah berhasil dipindai dan foto profil berhasil disimpan!'),
+          content: Text('Wajah berhasil dipindai dan data biometrik tersimpan!'),
           backgroundColor: Color(0xFF145E53),
         ),
       );
@@ -83,7 +135,11 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
   }
 
   Future<void> _saveMember() async {
-    if (_namaController.text.trim().isEmpty || _npmController.text.trim().isEmpty) {
+    if (_isSaving) return;
+
+    if (_namaController.text.trim().isEmpty ||
+        _npmController.text.trim().isEmpty) {
+      setState(() => _shakeCount++);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Nama dan NPM wajib diisi!'),
@@ -93,28 +149,45 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
       return;
     }
 
+    setState(() => _isSaving = true);
+
     final newMemberData = {
       'nama': _namaController.text.trim(),
       'npm': _npmController.text.trim(),
-      'prodi': _prodiController.text.trim().isEmpty ? 'Informatika' : _prodiController.text.trim(),
-      'tanggal_lahir': _tglController.text.trim().isEmpty ? '-' : _tglController.text.trim(),
-      'lunas': true,
-      'biometrik_terdaftar': _faceEmbedding != null,
-      'foto': _facePhotoPath ?? '', // Foto kamera dijadikan PP
-      'face_embedding': _faceEmbedding, // Vektor biometrik asli
-      'kekurangan_iuran': '0',
+      'prodi': _selectedProdi,
+      'tanggal_lahir':
+          _tglController.text.trim().isEmpty ? '-' : _tglController.text.trim(),
+      'lunas': false,
+      'biometrik_terdaftar':
+          _faceEmbedding != null || _faceEmbeddingsMulti != null,
+      'foto': _facePhotoPath ?? '',
+      'face_embedding': _faceEmbedding,
+      'embedding': _faceEmbedding,
+      'embeddings': _faceEmbeddingsMulti,
+      'kekurangan_iuran': '2,000',
+      'tagihan': '2.000,00',
+      'borrowed_books': <Map<String, dynamic>>[],
+      'unpaid_fines': <Map<String, dynamic>>[],
     };
 
-    await DatabaseService.addMember(newMemberData);
+    try {
+      await DatabaseService.addMember(newMemberData);
 
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Anggota ${_namaController.text} berhasil didaftarkan!'),
-        backgroundColor: const Color(0xFF145E53),
-      ),
-    );
-    Navigator.pop(context);
+      if (!mounted) return;
+      Navigator.pop(
+        context,
+        'Anggota "${_namaController.text.trim()}" terdaftar! Silakan bayar iuran di menu Pembayaran.',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      AppNotification.show(
+        context,
+        e.toString().replaceFirst('Exception: ', ''),
+        backgroundColor: const Color(0xFFC02227),
+      );
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
   }
 
   @override
@@ -138,14 +211,26 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    IconButton(
-                      icon: const Icon(Icons.arrow_back, color: Colors.white, size: 26),
-                      onPressed: () => Navigator.pop(context),
+                    VisuraPressScale(
+                      pressedScale: 0.88,
+                      child: IconButton(
+                        icon: const Icon(
+                          Icons.arrow_back,
+                          color: Colors.white,
+                          size: 26,
+                        ),
+                        onPressed: () => Navigator.pop(context),
+                      ),
                     ),
                     const Text(
                       'Tambah Anggota',
-                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.white),
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
                     ),
+                    const SizedBox(width: 40),
                   ],
                 ),
               ),
@@ -161,164 +246,314 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
                   ),
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.fromLTRB(20, 22, 20, 30),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Lengkapi Data',
-                          style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Colors.black87),
-                        ),
-                        const SizedBox(height: 18),
-
-                        _buildFieldLabel('Nama'),
-                        _buildTextField(_namaController, 'Masukan Nama'),
-                        const SizedBox(height: 14),
-
-                        _buildFieldLabel('NPM'),
-                        _buildTextField(_npmController, 'Masukan NPM', keyboardType: TextInputType.number),
-                        const SizedBox(height: 14),
-
-                        _buildFieldLabel('Program Studi'),
-                        _buildTextField(_prodiController, 'Masukan Program Studi'),
-                        const SizedBox(height: 14),
-
-                        Row(
-                          children: [
-                            const Text(
-                              'Tanggal Lahir',
-                              style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.black87),
+                    child: VisuraShake(
+                      shakeCount: _shakeCount,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const VisuraEntrance(
+                            delay: Duration(milliseconds: 50),
+                            child: Text(
+                              'Lengkapi Data',
+                              style: TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.w800,
+                                color: Colors.black87,
+                              ),
                             ),
-                            const SizedBox(width: 16),
-                            Expanded(
-                              child: Container(
-                                height: 44,
-                                padding: const EdgeInsets.symmetric(horizontal: 12),
-                                decoration: BoxDecoration(
-                                  color: Colors.white,
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(color: const Color(0xFFCFD4DC)),
+                          ),
+                          const SizedBox(height: 18),
+                          VisuraEntrance(
+                            delay: const Duration(milliseconds: 100),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                _buildFieldLabel('Nama'),
+                                _buildTextField(
+                                  _namaController,
+                                  'Masukan Nama',
                                 ),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        _tglController.text.isEmpty ? 'Pilih Tanggal' : _tglController.text,
-                                        style: TextStyle(
-                                          color: _tglController.text.isEmpty ? Colors.grey : Colors.black87,
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w500,
-                                        ),
-                                      ),
-                                    ),
-                                    IconButton(
-                                      icon: const Icon(Icons.calendar_month_rounded, color: Color(0xFF145E53), size: 22),
-                                      onPressed: _pickDate,
-                                      padding: EdgeInsets.zero,
-                                      constraints: const BoxConstraints(),
-                                    ),
+                                const SizedBox(height: 14),
+                                _buildFieldLabel('NPM'),
+                                _buildTextField(
+                                  _npmController,
+                                  'Masukan NPM (Angka)',
+                                  keyboardType: TextInputType.number,
+                                  inputFormatters: [
+                                    FilteringTextInputFormatter.digitsOnly,
                                   ],
                                 ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 22),
-
-                        // Section Biometrik Scan Wajah
-                        const Text(
-                          'Rekam Wajah (Biometrik)',
-                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Colors.black87),
-                        ),
-                        const SizedBox(height: 10),
-
-                        Container(
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(18),
-                            boxShadow: const [
-                              BoxShadow(color: Color(0x08000000), blurRadius: 8, offset: Offset(0, 3)),
-                            ],
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                            children: [
-                              // Preview Foto Profil Asli Hasil Jepretan Kamera
-                              Container(
-                                width: 90,
-                                height: 90,
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFD6E2EC),
-                                  borderRadius: BorderRadius.circular(16),
-                                ),
-                                child: _facePhotoPath != null
-                                    ? ClipRRect(
-                                        borderRadius: BorderRadius.circular(16),
-                                        child: kIsWeb
-                                            ? Image.network(_facePhotoPath!, fit: BoxFit.cover)
-                                            : Image.file(File(_facePhotoPath!), fit: BoxFit.cover),
-                                      )
-                                    : const Icon(Icons.person, size: 54, color: Color(0xFF1B4965)),
-                              ),
-
-                              // Tombol Buka Kamera
-                              InkWell(
-                                borderRadius: BorderRadius.circular(14),
-                                onTap: _openFaceScanner,
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                                  child: Column(
-                                    children: [
-                                      Icon(
-                                        _facePhotoPath != null ? Icons.check_circle_rounded : Icons.photo_camera_rounded,
-                                        size: 46,
-                                        color: _facePhotoPath != null ? const Color(0xFF145E53) : const Color(0xFF175850),
+                                const SizedBox(height: 14),
+                                _buildFieldLabel('Program Studi'),
+                                Container(
+                                  height: 46,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: const Color(0xFFCFD4DC),
+                                    ),
+                                  ),
+                                  child: DropdownButtonHideUnderline(
+                                    child: DropdownButton<String>(
+                                      value: _selectedProdi,
+                                      isExpanded: true,
+                                      icon: const Icon(
+                                        Icons.keyboard_arrow_down_rounded,
+                                        color: Color(0xFF145E53),
                                       ),
-                                      const SizedBox(height: 6),
-                                      Text(
-                                        _facePhotoPath != null ? 'Ubah Wajah' : 'Scan Wajah',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 14,
-                                          color: _facePhotoPath != null ? const Color(0xFF145E53) : Colors.black87,
+                                      style: const TextStyle(
+                                        fontSize: 13.5,
+                                        color: Colors.black87,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                      items: _daftarProdi.map((String prodi) {
+                                        return DropdownMenuItem<String>(
+                                          value: prodi,
+                                          child: Text(prodi),
+                                        );
+                                      }).toList(),
+                                      onChanged: (String? newVal) {
+                                        if (newVal != null) {
+                                          setState(
+                                              () => _selectedProdi = newVal);
+                                        }
+                                      },
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 14),
+                                _buildFieldLabel('Tanggal Lahir'),
+                                VisuraPressScale(
+                                  pressedScale: 0.98,
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(10),
+                                    onTap: _pickDate,
+                                    child: Container(
+                                      height: 46,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white,
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(
+                                          color: const Color(0xFFCFD4DC),
+                                        ),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              _tglController.text.isEmpty
+                                                  ? 'Pilih Tanggal'
+                                                  : _tglController.text,
+                                              style: TextStyle(
+                                                color:
+                                                    _tglController.text.isEmpty
+                                                        ? Colors.grey
+                                                        : Colors.black87,
+                                                fontSize: 13.5,
+                                                fontWeight: FontWeight.w500,
+                                              ),
+                                            ),
+                                          ),
+                                          const Icon(
+                                            Icons.calendar_month_rounded,
+                                            color: Color(0xFF145E53),
+                                            size: 22,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 22),
+                          VisuraEntrance(
+                            delay: const Duration(milliseconds: 160),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Rekam Wajah (Biometrik)',
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.black87,
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                Container(
+                                  padding: const EdgeInsets.all(16),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(18),
+                                    boxShadow: const [
+                                      BoxShadow(
+                                        color: Color(0x08000000),
+                                        blurRadius: 8,
+                                        offset: Offset(0, 3),
+                                      ),
+                                    ],
+                                  ),
+                                  child: Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceEvenly,
+                                    children: [
+                                      Container(
+                                        width: 90,
+                                        height: 90,
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFD6E2EC),
+                                          borderRadius:
+                                              BorderRadius.circular(16),
+                                        ),
+                                        child: AnimatedSwitcher(
+                                          duration:
+                                              const Duration(milliseconds: 260),
+                                          child: _facePhotoPath != null
+                                              ? ClipRRect(
+                                                  key: ValueKey(_facePhotoPath),
+                                                  borderRadius:
+                                                      BorderRadius.circular(16),
+                                                  child: SizedBox(
+                                                    width: 90,
+                                                    height: 90,
+                                                    child: ImageHelper.buildImage(
+                                                      _facePhotoPath,
+                                                      fit: BoxFit.cover,
+                                                      fallback: const Icon(
+                                                        Icons.person,
+                                                        size: 54,
+                                                        color:
+                                                            Color(0xFF1B4965),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                )
+                                              : const Icon(
+                                                  Icons.person,
+                                                  key: ValueKey('no_face'),
+                                                  size: 54,
+                                                  color: Color(0xFF1B4965),
+                                                ),
+                                        ),
+                                      ),
+                                      VisuraPressScale(
+                                        pressedScale: 0.94,
+                                        child: InkWell(
+                                          borderRadius:
+                                              BorderRadius.circular(14),
+                                          onTap: _openFaceScanner,
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 14,
+                                              vertical: 8,
+                                            ),
+                                            child: Column(
+                                              children: [
+                                                AnimatedSwitcher(
+                                                  duration: const Duration(
+                                                    milliseconds: 220,
+                                                  ),
+                                                  transitionBuilder:
+                                                      (child, anim) =>
+                                                          ScaleTransition(
+                                                    scale: anim,
+                                                    child: child,
+                                                  ),
+                                                  child: Icon(
+                                                    _facePhotoPath != null
+                                                        ? Icons
+                                                            .check_circle_rounded
+                                                        : Icons
+                                                            .photo_camera_rounded,
+                                                    key: ValueKey(
+                                                      _facePhotoPath != null,
+                                                    ),
+                                                    size: 46,
+                                                    color:
+                                                        const Color(0xFF145E53),
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 6),
+                                                Text(
+                                                  _facePhotoPath != null
+                                                      ? 'Ubah Wajah'
+                                                      : 'Scan Wajah',
+                                                  style: TextStyle(
+                                                    fontWeight: FontWeight.bold,
+                                                    fontSize: 14,
+                                                    color:
+                                                        _facePhotoPath != null
+                                                            ? const Color(
+                                                                0xFF145E53)
+                                                            : Colors.black87,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
                                         ),
                                       ),
                                     ],
                                   ),
                                 ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 24),
+                          VisuraEntrance(
+                            delay: const Duration(milliseconds: 220),
+                            child: VisuraPressScale(
+                              child: Container(
+                                width: double.infinity,
+                                height: 48,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(24),
+                                  gradient: const LinearGradient(
+                                    colors: [
+                                      Color(0xFF0F364E),
+                                      Color(0xFF145E53),
+                                    ],
+                                  ),
+                                  boxShadow: const [
+                                    BoxShadow(
+                                      color: Colors.black26,
+                                      blurRadius: 6,
+                                      offset: Offset(0, 3),
+                                    ),
+                                  ],
+                                ),
+                                child: ElevatedButton(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: Colors.transparent,
+                                    shadowColor: Colors.transparent,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(24),
+                                    ),
+                                  ),
+                                  onPressed: _saveMember,
+                                  child: const Text(
+                                    'Daftarkan Anggota',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
                               ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 24),
-
-                        // Tombol Daftarkan Anggota
-                        Container(
-                          width: double.infinity,
-                          height: 48,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(24),
-                            gradient: const LinearGradient(
-                              colors: [Color(0xFF0F364E), Color(0xFF145E53)],
-                            ),
-                            boxShadow: const [
-                              BoxShadow(color: Colors.black26, blurRadius: 6, offset: Offset(0, 3)),
-                            ],
-                          ),
-                          child: ElevatedButton(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: Colors.transparent,
-                              shadowColor: Colors.transparent,
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-                            ),
-                            onPressed: _saveMember,
-                            child: const Text(
-                              'Daftarkan Anggota',
-                              style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -333,13 +568,26 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
   Widget _buildFieldLabel(String label) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
-      child: Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.black87)),
+      child: Text(
+        label,
+        style: const TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.bold,
+          color: Colors.black87,
+        ),
+      ),
     );
   }
 
-  Widget _buildTextField(TextEditingController controller, String hint, {TextInputType? keyboardType}) {
+  Widget _buildTextField(
+    TextEditingController controller,
+    String hint, {
+    TextInputType? keyboardType,
+    List<TextInputFormatter>? inputFormatters,
+  }) {
     return Container(
-      height: 44,
+      height: 46,
+      alignment: Alignment.center,
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(10),
@@ -348,14 +596,18 @@ class _AddMemberScreenState extends State<AddMemberScreen> {
       child: TextField(
         controller: controller,
         keyboardType: keyboardType,
+        inputFormatters: inputFormatters,
         textAlignVertical: TextAlignVertical.center,
-        style: const TextStyle(fontSize: 14, color: Colors.black87),
+        style: const TextStyle(fontSize: 14, color: Colors.black87, height: 1.2),
         decoration: InputDecoration(
           isDense: true,
           hintText: hint,
-          hintStyle: const TextStyle(color: Color(0xFFB0B6C1), fontSize: 13),
+          hintStyle: const TextStyle(color: Color(0xFF9E9E9E), fontSize: 13.5),
           border: InputBorder.none,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: 11,
+          ),
         ),
       ),
     );

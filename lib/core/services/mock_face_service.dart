@@ -1,7 +1,4 @@
-import 'face_recognition_service.dart';
-
-class MockFaceRecognitionService implements FaceRecognitionService {
-  @override
+class MockFaceRecognitionService {
   Future<Map<String, dynamic>?> recognizeFace(dynamic cameraImage) async {
     await Future.delayed(const Duration(seconds: 2));
     return {
